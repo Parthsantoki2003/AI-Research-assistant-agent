@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+langgraph
+langgraph-checkpoint-sqlite
+langchain
+langchain-core
+langchain-groq
+tavily-python
+langfuse
+pypdf
+python-dotenv
+pydantic
+sse-starlette
+aiosqlite

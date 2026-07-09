@@ -1,0 +1,36 @@
+"""One-time setup: python db_seed.py"""
+import os
+import sqlite3
+
+DATABASE_PATH = os.environ.get("DATABASE_PATH", "./app.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL,
+    owner TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS metrics (
+    id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id),
+    metric_name TEXT NOT NULL, metric_value REAL NOT NULL, recorded_at TEXT NOT NULL
+);
+"""
+
+PROJECTS = [
+    (1, "DocuChat Pro", "active", "parth", "2026-07-01"),
+    (2, "AssetTrack", "maintenance", "parth", "2026-05-20"),
+    (3, "IT Support Bot", "active", "parth", "2026-06-15"),
+]
+METRICS = [
+    (1, 1, "avg_response_latency_ms", 842.5, "2026-07-08"),
+    (2, 1, "ragas_faithfulness", 0.91, "2026-07-08"),
+    (3, 2, "uptime_pct", 99.4, "2026-07-01"),
+    (4, 3, "user_satisfaction", 4.3, "2026-07-05"),
+]
+
+conn = sqlite3.connect(DATABASE_PATH)
+conn.executescript(SCHEMA)
+conn.executemany("INSERT OR IGNORE INTO projects VALUES (?, ?, ?, ?, ?)", PROJECTS)
+conn.executemany("INSERT OR IGNORE INTO metrics VALUES (?, ?, ?, ?, ?)", METRICS)
+conn.commit()
+conn.close()
+print(f"Seeded {DATABASE_PATH}")
