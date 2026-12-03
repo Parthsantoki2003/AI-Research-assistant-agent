@@ -1,78 +1,263 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { marked } from "marked";
 import "./App.css";
 
-const API_BASE = "http://127.0.0.1:8000/api/chat";
-const NODE_LABELS = {
-  supervisor: "🧭 Supervisor",
-  researcher: "🔎 Researcher",
-  writer: "✍️ Writer",
-  human_approval: "🙋 Approval",
-  deliver: "📦 Delivery",
-};
+const API_ROOT = "http://127.0.0.1:8000";
+const API_BASE = `${API_ROOT}/api/chat`;
+const TOKEN_KEY = "briefline_auth_token";
 
-async function streamPost(url, body, onEvent, signal) {
-  console.log(`[streamPost] Starting POST request to ${url}`, body);
+/* Crisp UI Icons */
+function BrandMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 17 12 22 22 17" />
+      <polyline points="2 12 12 17 22 12" />
+    </svg>
+  );
+}
+
+function IconPaperclip() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    </svg>
+  );
+}
+
+function IconFile() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+      <polyline points="14 2 14 8 20 8" />
+    </svg>
+  );
+}
+
+function IconTrash() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </svg>
+  );
+}
+
+function IconSun() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  );
+}
+
+function IconMoon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  );
+}
+
+function IconLogOut() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </svg>
+  );
+}
+
+marked.setOptions({
+  gfm: true,
+  breaks: true,
+});
+
+const WORKFLOW_STAGES = [
+  {
+    id: "supervisor",
+    label: "1. Understand Idea",
+    desc: "Breaking down your prompt",
+  },
+  {
+    id: "researcher",
+    label: "2. Gather Insights",
+    desc: "Checking live sources & docs",
+  },
+  {
+    id: "writer",
+    label: "3. Draft Guide",
+    desc: "Structuring clear steps",
+  },
+  {
+    id: "deliver",
+    label: "4. Ready to Read",
+    desc: "Formatted & exportable",
+  },
+];
+
+const QUICK_IDEAS = [
+  {
+    tag: "Prompt",
+    label: "Expand a simple idea into a detailed AI prompt",
+    prompt:
+      "Take a rough one-line idea for building a personal habit-tracking web app and turn it into a detailed, structured, production-ready AI prompt with features, UI layout, and edge cases.",
+  },
+  {
+    tag: "Study",
+    label: "2-week smart exam preparation plan",
+    prompt:
+      "Create a practical, high-yield 14-day study strategy for mastering tough technical college exams with active recall, spaced repetition, and minimal burnout.",
+  },
+  {
+    tag: "Health",
+    label: "Beginner daily nutrition & energy routine",
+    prompt:
+      "Design a simple, science-backed daily meal and hydration plan for busy students or professionals looking to improve focus, stamina, and overall fitness.",
+  },
+  {
+    tag: "Career",
+    label: "Standout tech portfolio & interview checklist",
+    prompt:
+      "Outline a step-by-step action plan for structuring a developer portfolio, showcasing real projects, and preparing for technical interviews efficiently.",
+  },
+];
+
+/* ==========================================================================
+   HUMAN-FRIENDLY NARRATION HELPERS (NO INTERNAL CODE LEAKS)
+   ========================================================================== */
+
+function describeToolAction(toolName, args, isDone) {
+  if (toolName === "web_search") {
+    const topic = args?.query ? `"${args.query}"` : "live web publications & market sources";
+    return isDone
+      ? `Gathered live web insights on ${topic}`
+      : `Searching the live web for ${topic}…`;
+  }
+  if (toolName === "database_query") {
+    return isDone
+      ? "Cross-referenced structured analytical data"
+      : "Checking structured analytical records…";
+  }
+  return isDone ? "Completed research verification step" : "Gathering supporting evidence…";
+}
+
+function getLiveProcessHeadline(activeNode, activeTool, pendingApproval, hasFinal) {
+  if (pendingApproval) {
+    return {
+      title: "Draft Ready for Your Editorial Review",
+      subtitle:
+        "Please review the synthesized report below and either approve it or request specific refinements.",
+    };
+  }
+  if (hasFinal) {
+    return {
+      title: "Research Complete & Published",
+      subtitle:
+        "All sources have been analyzed and synthesized into your final structured report below.",
+    };
+  }
+  if (activeTool) {
+    return {
+      title: describeToolAction(activeTool.tool, activeTool.args, false),
+      subtitle: "Cross-referencing reliable live sources to ensure factual accuracy.",
+    };
+  }
+  switch (activeNode) {
+    case "supervisor":
+      return {
+        title: "Analyzing Your Request & Planning Research Strategy…",
+        subtitle:
+          "Determining the best search angles and analytical structure for your topic.",
+      };
+    case "researcher":
+      return {
+        title: "Investigating Live Web Sources & Collecting Evidence…",
+        subtitle:
+          "Scanning current publications, industry benchmarks, and authoritative insights.",
+      };
+    case "writer":
+      return {
+        title: "Synthesizing Findings into a Structured Report…",
+        subtitle:
+          "Organizing key takeaways, comparisons, and recommendations in real time.",
+      };
+    case "deliver":
+      return {
+        title: "Finalizing & Formatting Your Report…",
+        subtitle: "Polishing layout and preparing exportable formats.",
+      };
+    default:
+      return {
+        title: "Preparing Research Studio…",
+        subtitle: "Initializing multi-stage analysis.",
+      };
+  }
+}
+
+/* ==========================================================================
+   SSE STREAM HELPER
+   ========================================================================== */
+
+async function streamPost(url, body, onEvent, signal, token, onUnauthorized) {
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal,
     });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error("[streamPost] Backend Error HTTP", res.status, errText);
-      onEvent({ type: "error", message: `HTTP ${res.status}: ${errText}` });
+    if (res.status === 401) {
+      onUnauthorized?.();
+      onEvent({ type: "error", message: "Your session has expired. Please sign in again." });
       return;
     }
 
-    console.log("[streamPost] Connection established, reading stream...");
+    if (!res.ok) {
+      const errText = await res.text();
+      onEvent({ type: "error", message: `Service returned status ${res.status}: ${errText}` });
+      return;
+    }
+
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
 
     while (true) {
       const { value, done } = await reader.read();
-      
       if (value) {
         buffer += decoder.decode(value, { stream: true });
       }
 
-      // FIX: Use Regex to handle both \r\n\r\n and \n\n frame separators
       const frames = buffer.split(/\r?\n\r?\n/);
-      
-      // The last element is either an incomplete frame or an empty string, keep it in the buffer
-      buffer = frames.pop() ?? ""; 
+      buffer = frames.pop() ?? "";
 
       for (const frame of frames) {
         if (!frame.trim()) continue;
-        
-        // FIX: Split internal frame lines robustly as well
         const dataLine = frame.split(/\r?\n/).find((l) => l.startsWith("data:"));
-        
-        if (!dataLine) {
-          continue;
-        }
-        
+        if (!dataLine) continue;
+
         try {
           const parsed = JSON.parse(dataLine.slice(5).trim());
           onEvent(parsed);
-        } catch (e) {
-          console.error("[streamPost] Parsing error on frame:", e, dataLine);
-        }
+        } catch (_) {}
       }
 
       if (done) {
-        console.log("[streamPost] Stream complete.");
-        // Safely process any final straggling data in the buffer
         if (buffer.trim()) {
           const dataLine = buffer.split(/\r?\n/).find((l) => l.startsWith("data:"));
           if (dataLine) {
             try {
               const parsed = JSON.parse(dataLine.slice(5).trim());
               onEvent(parsed);
-            } catch (e) {}
+            } catch (_) {}
           }
         }
         break;
@@ -80,217 +265,1260 @@ async function streamPost(url, body, onEvent, signal) {
     }
   } catch (err) {
     if (err.name !== "AbortError") {
-      console.error("[streamPost] Network or stream error:", err);
       onEvent({ type: "error", message: err.message });
-    } else {
-      console.log("[streamPost] Stream aborted by user or system.");
     }
   }
 }
 
-function EventRow({ event }) {
-  switch (event.type) {
-    case "user_message":
-      return (
-        <div className="event" style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--panel)' }}>
-          <span className="event-label">👤 You:</span>
-          <span className="event-detail" style={{ color: 'var(--text)' }}>{event.text}</span>
-        </div>
-      );
-    case "node_start":
-      if (event.node === "__thread__") return null;
-      return (
-        <div className="event event-node-start">
-          <span className="event-label">{NODE_LABELS[event.node] ?? event.node}</span>
-          <span className="event-detail">started…</span>
-        </div>
-      );
-    case "node_end":
-      return (
-        <div className="event event-node-end">
-          <span className="event-label">{NODE_LABELS[event.node] ?? event.node}</span>
-          <span className="event-detail">done</span>
-        </div>
-      );
-    case "tool_start":
-      return (
-        <div className="event event-tool">
-          <span className="event-label">🔧 {event.tool}</span>
-          <span className="event-detail">{JSON.stringify(event.args)}</span>
-        </div>
-      );
-    case "tool_end":
-      return (
-        <div className="event event-tool event-tool-end">
-          <span className="event-label">✅ {event.tool}</span>
-          <span className="event-detail">{event.result}</span>
-        </div>
-      );
-    case "error":
-      return (
-        <div className="event event-error">
-          <span className="event-label">⚠️ Error</span>
-          <span className="event-detail">{event.message}</span>
-        </div>
-      );
-    default:
-      return null;
-  }
-}
+/* ==========================================================================
+   RICH MARKDOWN RENDERER (USING MARKED GFM)
+   ========================================================================== */
 
-function ApprovalCard({ approval, onDecision }) {
-  const [feedback, setFeedback] = useState("");
-  
-  console.log("[UI] Rendering ApprovalCard with data:", approval);
+function RichMarkdown({ content }) {
+  const html = useMemo(() => {
+    if (!content) return "";
+    return marked.parse(content);
+  }, [content]);
 
   return (
-    <div className="approval-card">
-      <div className="approval-header">
-        Human approval requested for: <strong>{approval.task || "Research Task"}</strong>
-        {approval.revision_count > 0 && ` (Revision ${approval.revision_count})`}
-      </div>
-      
-      <pre className="approval-draft">
-        {approval.draft || "No draft content found."}
-      </pre>
+    <div
+      className="editorial-markdown"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
 
-      <textarea
-        className="approval-feedback"
-        placeholder="Optional feedback if you're requesting changes…"
-        value={feedback}
-        onChange={(e) => setFeedback(e.target.value)}
-      />
-      
-      <div className="approval-actions">
-        <button className="btn btn-approve" onClick={() => onDecision("approve", feedback)}>
-          Approve &amp; deliver
-        </button>
-        <button className="btn btn-reject" onClick={() => onDecision("reject", feedback)}>
-          Request changes
-        </button>
-      </div>
+/* ==========================================================================
+   AUTHENTICATION SCREEN (REGISTER & LOGIN)
+   ========================================================================== */
+
+function AuthScreen({ onAuthSuccess }) {
+  const [mode, setMode] = useState("login"); // "login" | "register"
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSubmitting(true);
+
+    try {
+      const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const payload =
+        mode === "register" ? { name, email, password } : { email, password };
+
+      const res = await fetch(`${API_ROOT}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg =
+          typeof data.detail === "string"
+            ? data.detail
+            : Array.isArray(data.detail)
+            ? data.detail.map((d) => d.msg).join(", ")
+            : "Authentication failed.";
+        throw new Error(msg);
+      }
+
+      onAuthSuccess(data.access_token, data.user, rememberMe);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-split">
+      {/* Left Dark Studio Showcase */}
+      <section className="auth-hero-pane">
+        <div className="auth-hero-brand">
+          <div className="brand-orb">
+            <BrandMark />
+          </div>
+          <div>
+            <h1 className="auth-hero-brand-title">BRIEFLINE</h1>
+            <p className="auth-hero-brand-sub">One-Line Guide &amp; Research Studio</p>
+          </div>
+        </div>
+
+        <div className="auth-hero-center">
+          <div className="auth-status-pill">
+            <span className="auth-status-dot" />
+            <span>Multi-Agent Pipeline Operational</span>
+          </div>
+
+          <h2 className="auth-hero-heading">
+            Turn complex questions into <span>decision-ready</span> reports.
+          </h2>
+
+          <p className="auth-hero-copy">
+            Type any one-line idea, everyday question, or complex topic—and get a clear,
+            well-structured guide backed by live web sources and your uploaded PDFs.
+          </p>
+        </div>
+
+        <div className="auth-hero-stats">
+          <div>
+            <div className="auth-stat-label">Architecture</div>
+            <div className="auth-stat-value">Multi-Agent</div>
+          </div>
+          <div>
+            <div className="auth-stat-label">Knowledge</div>
+            <div className="auth-stat-value">Web + PDF</div>
+          </div>
+          <div>
+            <div className="auth-stat-label">Streaming</div>
+            <div className="auth-stat-value accent">Real-Time SSE</div>
+          </div>
+        </div>
+      </section>
+
+      {/* Right Clean Access Panel */}
+      <section className="auth-form-pane">
+        <div className="auth-form-box">
+          <div>
+            <p className="auth-eyebrow">Secure Workspace Access</p>
+            <h2 className="auth-title">
+              {mode === "login" ? "Sign in to continue." : "Create your account."}
+            </h2>
+            <p className="auth-subtitle">
+              {mode === "login"
+                ? "Use your credentials to access Briefline."
+                : "Register to start generating and saving guides."}
+            </p>
+          </div>
+
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {mode === "register" && (
+              <div className="auth-field">
+                <label className="auth-label">
+                  Full Name <span className="auth-label-req">*</span>
+                </label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  placeholder="Parth Santoki"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  minLength={2}
+                />
+              </div>
+            )}
+
+            <div className="auth-field">
+              <label className="auth-label">
+                Email <span className="auth-label-req">*</span>
+              </label>
+              <input
+                type="email"
+                className="auth-input"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="auth-field">
+              <label className="auth-label">
+                Password <span className="auth-label-req">*</span>
+              </label>
+              <div className="auth-input-wrap">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  className="auth-input has-toggle"
+                  placeholder={mode === "register" ? "At least 6 characters" : "Enter your password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={6}
+                />
+                <button
+                  type="button"
+                  className="auth-eye-btn"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+
+            {mode === "login" && (
+              <div className="auth-row-meta">
+                <label className="auth-remember">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                  />
+                  <span>Remember me</span>
+                </label>
+              </div>
+            )}
+
+            {error && <div className="auth-error">{error}</div>}
+
+            <button type="submit" className="auth-submit-btn" disabled={submitting}>
+              {submitting
+                ? mode === "register"
+                  ? "Creating account…"
+                  : "Signing in…"
+                : mode === "register"
+                ? "Create Briefline Account"
+                : "Sign in to Briefline"}
+            </button>
+          </form>
+
+          <div className="auth-switch">
+            {mode === "login" ? (
+              <>
+                Don&apos;t have an account?{" "}
+                <button
+                  type="button"
+                  className="auth-switch-btn"
+                  onClick={() => {
+                    setMode("register");
+                    setError("");
+                  }}
+                >
+                  Register
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{" "}
+                <button
+                  type="button"
+                  className="auth-switch-btn"
+                  onClick={() => {
+                    setMode("login");
+                    setError("");
+                  }}
+                >
+                  Sign in
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="auth-security-foot">
+            <span>Protected session · JWT + bcrypt encrypted</span>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
 
+/* ==========================================================================
+   MAIN STUDIO COMPONENT
+   ========================================================================== */
+
 export default function App() {
-  const [task, setTask] = useState("");
-  const [events, setEvents] = useState([]);
-  const [pendingApproval, setPendingApproval] = useState(null);
-  const [finalOutput, setFinalOutput] = useState(null);
+  const [theme, setTheme] = useState("light");
+  const [serviceOnline, setServiceOnline] = useState(true);
+
+  const [token, setToken] = useState(
+    () => localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || ""
+  );
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [promptInput, setPromptInput] = useState("");
+  const [activeQuery, setActiveQuery] = useState("");
   const [threadId, setThreadId] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
+
+  const [activeNode, setActiveNode] = useState(null);
+  const [completedNodes, setCompletedNodes] = useState([]);
+  const [activeTool, setActiveTool] = useState(null);
+  const [journeySteps, setJourneySteps] = useState([]);
+
+  const [streamedDraft, setStreamedDraft] = useState("");
+  const [pendingApproval, setPendingApproval] = useState(null);
+  const [finalOutput, setFinalOutput] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [feedbackInput, setFeedbackInput] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const [history, setHistory] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [sidebarTab, setSidebarTab] = useState("inquiries"); // "inquiries" | "documents"
+  const [isDeletingDoc, setIsDeletingDoc] = useState(null);
+  const [attachedFile, setAttachedFile] = useState(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef(null);
   const abortRef = useRef(null);
 
-  const handleEvent = useCallback((evt) => {
-    console.log("[State] Handling event in React state:", evt);
-    
-    setEvents((prev) => [...prev, evt]);
-    
-    if (evt.node === "__thread__") {
-      console.log("[State] Thread ID captured:", evt.data?.thread_id);
-      setThreadId(evt.data?.thread_id);
-    }
-    
-    if (evt.type === "interrupt") {
-      const payload = evt.data; 
-      console.log("[State] Interrupt payload received for approval:", payload);
-      
-      setPendingApproval({
-        task: payload?.task || "No task provided",
-        draft: payload?.draft || "No draft content.",
-        revision_count: payload?.revision_count || 0,
-      });
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
-      setIsRunning(false);
+  const handleLogout = useCallback(() => {
+    abortRef.current?.abort();
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    setToken("");
+    setCurrentUser(null);
+    setDocuments([]);
+    setHistory([]);
+    setAttachedFile(null);
+    setActiveQuery("");
+    setThreadId(null);
+    setFinalOutput("");
+    setPendingApproval(null);
+    setIsRunning(false);
+  }, []);
+
+  const handleAuthSuccess = useCallback((accessToken, user, remember = true) => {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    if (remember) {
+      localStorage.setItem(TOKEN_KEY, accessToken);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, accessToken);
     }
-    
+    setToken(accessToken);
+    setCurrentUser(user);
+    setAuthChecked(true);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!token) {
+      setCurrentUser(null);
+      setAuthChecked(true);
+      return;
+    }
+    fetch(`${API_ROOT}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Unauthorized");
+        return res.json();
+      })
+      .then((user) => {
+        if (!cancelled) {
+          setCurrentUser(user);
+          setAuthChecked(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          localStorage.removeItem(TOKEN_KEY);
+          setToken("");
+          setCurrentUser(null);
+          setAuthChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const fetchDocuments = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_ROOT}/api/documents`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        setDocuments(data);
+      }
+    } catch (err) {
+      console.warn("Failed to fetch documents", err);
+    }
+  }, [token, handleLogout]);
+
+  useEffect(() => {
+    if (currentUser) {
+      fetchDocuments();
+    }
+  }, [currentUser, fetchDocuments]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetch(`${API_ROOT}/healthz`)
+      .then((r) => {
+        if (mounted) setServiceOnline(r.ok);
+      })
+      .catch(() => {
+        if (mounted) setServiceOnline(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Persist completed or active runs in sidebar history
+  useEffect(() => {
+    if (!threadId || !activeQuery) return;
+    setHistory((prev) => {
+      const statusLabel = isRunning
+        ? "In Progress"
+        : pendingApproval
+        ? "Awaiting Review"
+        : finalOutput
+        ? "Completed"
+        : "Saved";
+
+      const snapshot = {
+        threadId,
+        query: activeQuery,
+        statusLabel,
+        completedNodes,
+        journeySteps,
+        streamedDraft,
+        pendingApproval,
+        finalOutput,
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      };
+
+      const exists = prev.some((item) => item.threadId === threadId);
+      if (exists) {
+        return prev.map((item) => (item.threadId === threadId ? snapshot : item));
+      }
+      return [snapshot, ...prev];
+    });
+  }, [
+    threadId,
+    activeQuery,
+    isRunning,
+    completedNodes,
+    journeySteps,
+    streamedDraft,
+    pendingApproval,
+    finalOutput,
+  ]);
+
+  const handleEvent = useCallback((evt) => {
+    if (evt.type === "node_start") {
+      if (evt.node === "__thread__") {
+        setThreadId(evt.data?.thread_id || null);
+        return;
+      }
+      setActiveNode(evt.node);
+      if (evt.node === "writer") {
+        setStreamedDraft("");
+      }
+      return;
+    }
+
+    if (evt.type === "node_end") {
+      setCompletedNodes((prev) => (prev.includes(evt.node) ? prev : [...prev, evt.node]));
+      return;
+    }
+
+    if (evt.type === "tool_start") {
+      const stepId = `${Date.now()}-${Math.random()}`;
+      setActiveTool({ id: stepId, tool: evt.tool, args: evt.args });
+      setJourneySteps((prev) => [
+        ...prev,
+        {
+          id: stepId,
+          label: describeToolAction(evt.tool, evt.args, false),
+          done: false,
+          tool: evt.tool,
+          args: evt.args,
+        },
+      ]);
+      return;
+    }
+
+    if (evt.type === "tool_end") {
+      setActiveTool(null);
+      setJourneySteps((prev) => {
+        const copy = [...prev];
+        for (let i = copy.length - 1; i >= 0; i--) {
+          if (copy[i].tool === evt.tool && !copy[i].done) {
+            copy[i] = {
+              ...copy[i],
+              done: true,
+              label: describeToolAction(copy[i].tool, copy[i].args, true),
+            };
+            break;
+          }
+        }
+        return copy;
+      });
+      return;
+    }
+
+    if (evt.type === "token") {
+      if (evt.node === "writer" && evt.text) {
+        setStreamedDraft((prev) => prev + evt.text);
+      }
+      return;
+    }
+
+    if (evt.type === "interrupt") {
+      const draft = evt.draft ?? evt.data?.draft ?? "";
+      const task = evt.task ?? evt.data?.task ?? "";
+      const revisionCount = evt.revision_count ?? evt.data?.revision_count ?? 0;
+
+      setActiveNode("human_approval");
+      setActiveTool(null);
+      setPendingApproval({
+        task,
+        draft,
+        revision_count: revisionCount,
+      });
+      if (draft) {
+        setStreamedDraft(draft);
+      }
+      setIsRunning(false);
+      return;
+    }
+
     if (evt.type === "final") {
-      console.log("[State] Final output received.");
-      setFinalOutput(evt.output);
+      setActiveNode(null);
+      setActiveTool(null);
+      setCompletedNodes(["supervisor", "researcher", "writer", "deliver"]);
+      setFinalOutput(evt.output || "");
+      setPendingApproval(null);
+      setIsRunning(false);
+      return;
+    }
+
+    if (evt.type === "error") {
+      setErrorMsg(evt.message || "An unexpected issue occurred while processing your request.");
+      setActiveTool(null);
       setIsRunning(false);
     }
   }, []);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!task.trim() || isRunning) return;
-    
-    console.log("[Action] User submitted task:", task);
-    const currentTask = task;
-    setTask(""); 
-
-    setEvents([{ type: "user_message", text: currentTask }]); 
-    setPendingApproval(null);
-    setFinalOutput(null);
-    setIsRunning(true);
-    
-    abortRef.current?.abort();
-    abortRef.current = new AbortController();
-    
-    await streamPost(`${API_BASE}/start`, { task: currentTask }, handleEvent, abortRef.current.signal);
-  };
-
-  const handleDecision = async (decision, feedback) => {
-    console.log(`[Action] User made decision: ${decision}, feedback: "${feedback}"`);
-    if (!threadId) {
-      console.error("[Action] Cannot resume, threadId is missing!");
+  const handleFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setErrorMsg("Only PDF documents (.pdf) are supported.");
       return;
     }
+    setIsUploading(true);
+    setErrorMsg("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`${API_ROOT}/api/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`Upload failed with HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setAttachedFile(data);
+      await fetchDocuments();
+      setSidebarTab("documents");
+    } catch (err) {
+      setErrorMsg(`Failed to upload PDF: ${err.message}`);
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
+  const handleDeleteDocument = async (filename, e) => {
+    e?.stopPropagation();
+    if (!window.confirm(`Are you sure you want to permanently delete "${filename}" from the database and storage?`)) {
+      return;
+    }
+    setIsDeletingDoc(filename);
+    try {
+      const res = await fetch(`${API_ROOT}/api/documents/${encodeURIComponent(filename)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`Delete failed with HTTP ${res.status}`);
+      }
+      if (attachedFile?.filename === filename) {
+        setAttachedFile(null);
+      }
+      await fetchDocuments();
+    } catch (err) {
+      setErrorMsg(`Failed to delete document: ${err.message}`);
+    } finally {
+      setIsDeletingDoc(null);
+    }
+  };
+
+  const startResearch = async (customPrompt) => {
+    let query = (customPrompt ?? promptInput).trim();
+    if (!query || isRunning) return;
+
+    if (attachedFile) {
+      query += ` (Reference document: ${attachedFile.file_path || attachedFile.filename})`;
+    }
+
+    setPromptInput("");
+    setActiveQuery(query);
+    setThreadId(null);
+    setActiveNode("supervisor");
+    setCompletedNodes([]);
+    setActiveTool(null);
+    setJourneySteps([]);
+    setStreamedDraft("");
     setPendingApproval(null);
+    setFinalOutput("");
+    setErrorMsg("");
     setIsRunning(true);
-    
+
     abortRef.current?.abort();
     abortRef.current = new AbortController();
-    
+
+    await streamPost(
+      `${API_BASE}/start`,
+      { task: query },
+      handleEvent,
+      abortRef.current.signal,
+      token,
+      handleLogout
+    );
+  };
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    startResearch(promptInput);
+  };
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+    setIsRunning(false);
+    setActiveNode(null);
+    setActiveTool(null);
+  };
+
+  const handleReviewDecision = async (decision) => {
+    if (!threadId || isRunning) return;
+    const feedback = feedbackInput;
+    setFeedbackInput("");
+    setPendingApproval(null);
+    setIsRunning(true);
+
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+
     await streamPost(
       `${API_BASE}/resume`,
       { thread_id: threadId, decision, feedback },
       handleEvent,
-      abortRef.current.signal
+      abortRef.current.signal,
+      token,
+      handleLogout
     );
   };
 
+  const handleNewResearch = () => {
+    if (isRunning) handleStop();
+    setPromptInput("");
+    setActiveQuery("");
+    setThreadId(null);
+    setActiveNode(null);
+    setCompletedNodes([]);
+    setActiveTool(null);
+    setJourneySteps([]);
+    setStreamedDraft("");
+    setPendingApproval(null);
+    setFinalOutput("");
+    setErrorMsg("");
+  };
+
+  const handleLoadHistory = (item) => {
+    if (isRunning) return;
+    setThreadId(item.threadId);
+    setActiveQuery(item.query);
+    setActiveNode(null);
+    setCompletedNodes(item.completedNodes);
+    setJourneySteps(item.journeySteps);
+    setStreamedDraft(item.streamedDraft);
+    setPendingApproval(item.pendingApproval);
+    setFinalOutput(item.finalOutput);
+    setErrorMsg("");
+  };
+
+  const reportMarkdown = finalOutput || pendingApproval?.draft || streamedDraft;
+  const processHeadline = getLiveProcessHeadline(
+    activeNode,
+    activeTool,
+    pendingApproval,
+    Boolean(finalOutput)
+  );
+
+  const handleCopyReport = () => {
+    if (!reportMarkdown) return;
+    navigator.clipboard.writeText(reportMarkdown);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownloadReport = () => {
+    if (!reportMarkdown) return;
+    const blob = new Blob([reportMarkdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Research_Report.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="auth-shell">
+        <div className="status-badge">
+          <span className="pulse-dot busy" />
+          <span>Verifying session…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthScreen
+        onAuthSuccess={handleAuthSuccess}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      />
+    );
+  }
+
   return (
-    <div className="app">
-      <header className="header">
-        <h1>Supervisor · Researcher · Writer</h1>
-        <p className="subtitle">Multi-agent LangGraph pipeline with human approval before delivery</p>
-      </header>
-
-      <form className="task-form" onSubmit={handleSubmit}>
-        <input
-          className="task-input"
-          placeholder="Ask the agent team to research and write something…"
-          value={task}
-          onChange={(e) => setTask(e.target.value)}
-          disabled={isRunning}
-        />
-        <button className="btn btn-primary" type="submit" disabled={isRunning || !task.trim()}>
-          {isRunning ? "Running…" : "Send"}
-        </button>
-      </form>
-
-      <main className="feed">
-        {events.map((evt, i) => (
-          <EventRow key={i} event={evt} />
-        ))}
-
-        {pendingApproval && (
-          <ApprovalCard 
-            approval={pendingApproval} 
-            onDecision={handleDecision} 
-          />
-        )}
-
-        {finalOutput && (
-          <div className="final-output">
-            <div className="final-header">✅ Delivered</div>
-            <pre className="final-content">{finalOutput}</pre>
+    <div className="studio-shell">
+      {/* ====================================================================
+          SIDEBAR: BRAND, RESEARCH ARCHIVE & KNOWLEDGE CAPABILITIES
+          ==================================================================== */}
+      <aside className="studio-sidebar">
+        <div className="sidebar-header">
+          <div className="brand-orb">
+            <BrandMark />
           </div>
-        )}
-      </main>
+          <div>
+            <h1 className="brand-name">BRIEFLINE</h1>
+            <p className="brand-tagline">One-Line Guide Studio</p>
+          </div>
+        </div>
+
+        <div className="sidebar-cta">
+          <button
+            type="button"
+            className="btn-new-research"
+            onClick={handleNewResearch}
+            disabled={isRunning}
+          >
+            <span>+ New Research</span>
+          </button>
+        </div>
+
+        <div className="sidebar-tabs">
+          <button
+            type="button"
+            className={`sidebar-tab-btn ${sidebarTab === "inquiries" ? "active" : ""}`}
+            onClick={() => setSidebarTab("inquiries")}
+          >
+            Inquiries ({history.length})
+          </button>
+          <button
+            type="button"
+            className={`sidebar-tab-btn ${sidebarTab === "documents" ? "active" : ""}`}
+            onClick={() => setSidebarTab("documents")}
+          >
+            Documents ({documents.length})
+          </button>
+        </div>
+
+        <div className="sidebar-body">
+          {sidebarTab === "inquiries" ? (
+            <>
+              <div className="sidebar-label">
+                <span>Recent Inquiries</span>
+                <span>{history.length}</span>
+              </div>
+
+              {history.length === 0 ? (
+                <div className="history-empty">
+                  Your completed research reports in this session will be archived here for instant access.
+                </div>
+              ) : (
+                <div className="history-list">
+                  {history.map((item) => (
+                    <button
+                      key={item.threadId}
+                      type="button"
+                      className={`history-card ${item.threadId === threadId ? "active" : ""}`}
+                      onClick={() => handleLoadHistory(item)}
+                    >
+                      <div className="history-title">{item.query}</div>
+                      <div className="history-meta">
+                        <span>{item.statusLabel}</span>
+                        <span>{item.timestamp}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="sidebar-label">
+                <span>Stored Documents</span>
+                <button
+                  type="button"
+                  className="btn-upload-text"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                >
+                  + Upload PDF
+                </button>
+              </div>
+
+              {documents.length === 0 ? (
+                <div className="history-empty">
+                  No documents stored. Click <strong>+ Upload PDF</strong> or attach a PDF in the prompt bar.
+                </div>
+              ) : (
+                <div className="doc-list">
+                  {documents.map((doc) => {
+                    const isAttached = attachedFile?.filename === doc.filename;
+                    const isDeleting = isDeletingDoc === doc.filename;
+                    return (
+                      <div
+                        key={doc.id || doc.filename}
+                        className={`doc-card ${isAttached ? "attached" : ""}`}
+                      >
+                        <div className="doc-card-header">
+                          <span className="doc-name" title={doc.original_name}>
+                            <IconFile /> {doc.original_name}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-del-doc"
+                            title="Permanently delete from database & storage"
+                            disabled={isDeleting}
+                            onClick={(e) => handleDeleteDocument(doc.filename, e)}
+                          >
+                            {isDeleting ? "…" : <IconTrash />}
+                          </button>
+                        </div>
+                        <div className="doc-card-meta">
+                          <span>{Math.round(doc.size_bytes / 1024)} KB</span>
+                          <button
+                            type="button"
+                            className={`btn-attach-toggle ${isAttached ? "active" : ""}`}
+                            onClick={() =>
+                              setAttachedFile(
+                                isAttached
+                                  ? null
+                                  : {
+                                      filename: doc.filename,
+                                      original_name: doc.original_name,
+                                      size_bytes: doc.size_bytes,
+                                    }
+                              )
+                            }
+                          >
+                            {isAttached ? "Attached ✓" : "Attach"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-label">How Briefline Helps</div>
+          <div className="capability-pill-list">
+            <div className="capability-item">
+              <span className="capability-dot web" />
+              <div>
+                <div className="capability-text">One-Line to Detailed Guide</div>
+                <div className="capability-sub">Expand simple ideas into full plans</div>
+              </div>
+            </div>
+            <div className="capability-item">
+              <span className="capability-dot sql" />
+              <div>
+                <div className="capability-text">Live Web &amp; PDF Answers</div>
+                <div className="capability-sub">Up-to-date facts &amp; document insights</div>
+              </div>
+            </div>
+            <div className="capability-item">
+              <span className="capability-dot pdf" />
+              <div>
+                <div className="capability-text">Actionable Formatting</div>
+                <div className="capability-sub">Clear steps, checklists &amp; tables</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="sidebar-account">
+          <div className="account-info" title={currentUser.email}>
+            <span className="user-avatar">{currentUser.name?.[0] || "U"}</span>
+            <div className="account-meta">
+              <div className="account-name">{currentUser.name}</div>
+              <div className="account-email">{currentUser.email}</div>
+            </div>
+          </div>
+          <div className="account-actions">
+            <button
+              type="button"
+              className="sidebar-icon-btn"
+              title={theme === "dark" ? "Switch to Light Canvas" : "Switch to Dark Canvas"}
+              aria-label="Toggle theme"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            >
+              {theme === "dark" ? <IconSun /> : <IconMoon />}
+            </button>
+            <button
+              type="button"
+              className="sidebar-icon-btn danger"
+              title="Sign Out"
+              aria-label="Sign Out"
+              onClick={handleLogout}
+            >
+              <IconLogOut />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ====================================================================
+          MAIN STUDIO AREA
+          ==================================================================== */}
+      <div className="studio-main">
+        <header className="studio-topbar">
+          <div className="status-badge">
+            <span
+              className={`pulse-dot ${
+                !serviceOnline ? "offline" : isRunning ? "busy" : ""
+              }`}
+            />
+            <span>
+              {!serviceOnline
+                ? "Research Engine Offline"
+                : isRunning
+                ? processHeadline.title
+                : "Research Engine Ready"}
+            </span>
+          </div>
+        </header>
+
+        <main className="studio-container">
+          {/* 1. HERO HEADER */}
+          {!activeQuery && (
+            <section className="hero-header">
+              <div className="hero-eyebrow">One Sentence to Complete Guide</div>
+              <h2 className="hero-title">
+                Start with one line. Get a <span>detailed</span> solution.
+              </h2>
+              <p className="hero-subtitle">
+                Enter any simple idea, everyday goal, prompt to refine, or complex question
+                and get a clear, structured guide.
+              </p>
+            </section>
+          )}
+
+          {/* 2. PROMPT COMPOSER DECK */}
+          <section className="prompt-deck">
+            <form onSubmit={handleFormSubmit}>
+              <div className="prompt-row">
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  style={{ display: "none" }}
+                  accept=".pdf"
+                  onChange={handleFileUpload}
+                />
+                <textarea
+                  className="prompt-input"
+                  placeholder="Type any idea, everyday question, or prompt in one sentence..."
+                  value={promptInput}
+                  onChange={(e) => setPromptInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      handleFormSubmit(e);
+                    }
+                  }}
+                  disabled={isRunning}
+                />
+                <button
+                  type="button"
+                  className="btn-attach"
+                  title="Upload a PDF document for analysis"
+                  disabled={isRunning || isUploading}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <IconPaperclip />
+                  <span>{isUploading ? "Uploading…" : "Attach PDF"}</span>
+                </button>
+                {isRunning ? (
+                  <button type="button" className="btn-abort" onClick={handleStop}>
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn-dispatch"
+                    disabled={!promptInput.trim()}
+                  >
+                    Get Detailed Guide
+                  </button>
+                )}
+              </div>
+              {attachedFile && (
+                <div className="attached-banner">
+                  <IconFile />
+                  <span>{attachedFile.original_name}</span>
+                  <span style={{ opacity: 0.7 }}>({Math.round(attachedFile.size_bytes / 1024)} KB)</span>
+                  <button
+                    type="button"
+                    className="btn-remove-attachment"
+                    onClick={() => setAttachedFile(null)}
+                    title="Remove file"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </form>
+
+            <div className="quick-ideas">
+              <span className="quick-label">Explore Topics</span>
+              <div className="quick-ideas-grid">
+                {QUICK_IDEAS.map((idea, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    className="idea-pill"
+                    disabled={isRunning}
+                    onClick={() => startResearch(idea.prompt)}
+                  >
+                    <span className="idea-tag">{idea.tag}</span>
+                    <span>{idea.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* 3. LIVE PROCESS NARRATOR & PROGRESS (Visible once a query starts) */}
+          {activeQuery && (
+            <section className="process-banner">
+              <div className="process-status-row">
+                <div className="process-headline-group">
+                  <div
+                    className={`process-spinner ${
+                      isRunning ? "active" : finalOutput ? "done" : ""
+                    }`}
+                  >
+                    {finalOutput ? "✓" : "✦"}
+                  </div>
+                  <div>
+                    <h3 className="process-stage-title">{processHeadline.title}</h3>
+                    <p className="process-stage-sub">{processHeadline.subtitle}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="stage-track">
+                {WORKFLOW_STAGES.map((stage, idx) => {
+                  const isStageActive = activeNode === stage.id;
+                  const isStageCompleted = completedNodes.includes(stage.id);
+
+                  return (
+                    <div
+                      key={stage.id}
+                      className={`stage-pill ${
+                        isStageActive ? "active" : isStageCompleted ? "completed" : ""
+                      }`}
+                    >
+                      <div className="stage-num">
+                        {isStageCompleted && !isStageActive ? "✓" : idx + 1}
+                      </div>
+                      <div>
+                        <div className="stage-label">{stage.label}</div>
+                        <div className="stage-desc">{stage.desc}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {journeySteps.length > 0 && (
+                <div className="journey-log">
+                  {journeySteps.map((step) => (
+                    <div
+                      key={step.id}
+                      className={`journey-chip ${step.done ? "done" : ""}`}
+                    >
+                      <span>{step.done ? "✓" : "⋯"}</span>
+                      <span>{step.label}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {errorMsg && (
+                <div
+                  style={{
+                    padding: "12px 16px",
+                    borderRadius: "10px",
+                    background: "var(--danger-soft)",
+                    border: "1px solid var(--danger-border)",
+                    color: "var(--danger)",
+                    fontSize: "13.5px",
+                    fontWeight: 600,
+                  }}
+                >
+                  {errorMsg}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 4. EDITORIAL REVIEW GATE (If HITL is enabled) */}
+          {pendingApproval && (
+            <section className="review-card">
+              <div>
+                <span className="review-badge">Editorial Review Requested</span>
+                <p
+                  style={{
+                    margin: "8px 0 0",
+                    fontSize: "14px",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  Review the drafted report below. Approve it to finalize publication, or share
+                  notes on how you would like it refined.
+                </p>
+              </div>
+
+              <textarea
+                className="review-textarea"
+                placeholder="Add optional refinement notes (e.g., 'Include an executive summary table' or 'Expand on key recommendations')…"
+                value={feedbackInput}
+                onChange={(e) => setFeedbackInput(e.target.value)}
+                disabled={isRunning}
+              />
+
+              <div className="review-actions">
+                <button
+                  type="button"
+                  className="btn-approve"
+                  disabled={isRunning}
+                  onClick={() => handleReviewDecision("approve")}
+                >
+                  Approve &amp; Finalize Report
+                </button>
+                <button
+                  type="button"
+                  className="btn-revise"
+                  disabled={isRunning}
+                  onClick={() => handleReviewDecision("reject")}
+                >
+                  Refine Draft
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* 5. PUBLISHED REPORT CANVAS (Rich Editorial Markdown) */}
+          {(reportMarkdown || isRunning) && (
+            <section className="report-card">
+              <div className="report-topbar">
+                <div className="report-status-group">
+                  <span className={`report-tag ${!finalOutput ? "drafting" : ""}`}>
+                    {finalOutput
+                      ? "✓ Verified Research Report"
+                      : pendingApproval
+                      ? "Draft Pending Approval"
+                      : "Composing Report…"}
+                  </span>
+                </div>
+
+                {reportMarkdown && (
+                  <div className="report-actions">
+                    <button
+                      type="button"
+                      className="btn-action"
+                      onClick={handleCopyReport}
+                    >
+                      {copied ? "Copied to Clipboard ✓" : "Copy Report"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-action"
+                      onClick={handleDownloadReport}
+                    >
+                      Download Markdown
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="report-body">
+                {activeQuery && (
+                  <div className="report-query-banner">
+                    <div className="report-query-label">Research Topic</div>
+                    <div className="report-query-text">{activeQuery}</div>
+                  </div>
+                )}
+
+                {reportMarkdown ? (
+                  <RichMarkdown content={reportMarkdown} />
+                ) : (
+                  <div
+                    style={{
+                      padding: "48px 20px",
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--text-primary)" }}>
+                      {processHeadline.title}
+                    </div>
+                    <p style={{ fontSize: "14px", marginTop: "6px" }}>
+                      Your formatted report will appear here automatically as soon as evidence gathering completes.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

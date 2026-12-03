@@ -12,3 +12,5 @@ python-dotenv
 pydantic
 sse-starlette
 aiosqlite
+PyJWT
+bcrypt

@@ -17,4 +17,7 @@ env/
 # Databases & Checkpoints
 app.db
 checkpoints.sqlite
+checkpoints.sqlite-shm
+checkpoints.sqlite-wal
 outputs/
+uploads/

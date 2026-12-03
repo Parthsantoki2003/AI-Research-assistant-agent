@@ -30,15 +30,19 @@ import json
 import operator
 import os
 import re
+import secrets
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, AsyncIterator, Literal, TypedDict
 
+import bcrypt
+import jwt
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
@@ -62,6 +66,10 @@ langfuse_handler = CallbackHandler()
 DATABASE_PATH = os.environ.get("DATABASE_PATH", "./app.db")
 CHECKPOINT_DB_PATH = os.environ.get("CHECKPOINT_DB_PATH", "./checkpoints.sqlite")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "./outputs")
+UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "./uploads")
+JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY") or secrets.token_hex(32)
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "1440"))
 MAX_RESEARCH_ROUNDS = 4
 MAX_REVISIONS = 3
 MAX_TOOL_ROUNDS = 5
@@ -132,10 +140,25 @@ def web_search_tool(query: str, max_results: int = 5) -> str:
 def pdf_reader_tool(file_path: str, max_pages: int = 30) -> str:
     """Extract text content from a PDF file on disk."""
     MAX_CHARS = 12_000
-    if not os.path.exists(file_path):
-        return f"Error: file not found at '{file_path}'."
+    target_path = file_path.strip().strip("'\"")
+    if not os.path.exists(target_path):
+        base = os.path.basename(target_path)
+        candidate = os.path.join(UPLOAD_DIR, base)
+        if os.path.exists(candidate):
+            target_path = candidate
+        else:
+            found = None
+            if os.path.exists(UPLOAD_DIR):
+                for root, _, files in os.walk(UPLOAD_DIR):
+                    if base in files:
+                        found = os.path.join(root, base)
+                        break
+            if found:
+                target_path = found
+            else:
+                return f"Error: file not found at '{file_path}' (checked workspace and '{UPLOAD_DIR}')."
     try:
-        reader = PdfReader(file_path)
+        reader = PdfReader(target_path)
     except Exception as exc:
         return f"Error: could not open PDF ({exc})."
 
@@ -239,7 +262,7 @@ class AgentState(TypedDict):
 
 
 def _llm(temperature: float = 0.2):
-    return ChatGroq(model=os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"), temperature=temperature)
+    return ChatGroq(model=os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b"), temperature=temperature)
 
 
 # ==========================================================================
@@ -259,32 +282,43 @@ Given the user's task and what has happened so far, decide who acts next:
 Keep instructions short and concrete. Do not do the work yourself."""
 
 WRITER_SYSTEM = """
-You are the Writer.
+You are an expert executive Research Writer.
 
-Your job is to produce a polished, accurate, and well-structured final response.
+Your job is to produce a polished, comprehensive, and well-structured final report in GitHub Flavored Markdown.
 
-Rules:
-- Use the research notes provided.
-- If research notes are insufficient, use general knowledge carefully.
-- Follow any revision feedback from the reviewer.
-- Write clearly and professionally.
-- Do not invent facts.
-- Return only the final answer without explaining your reasoning.
+Formatting & Quality Guidelines:
+- Structure the report cleanly with an Executive Summary, detailed analytical sections, key takeaways, and strategic recommendations.
+- Use Markdown formatting effectively: headings (##, ###), bullet points, comparison tables, and bold highlights for critical statistics and metrics.
+- Ground your analysis firmly in the provided research notes. Do not hallucinate or invent unsupported numbers.
+- CITATIONS & SOURCES: You MUST include a dedicated '### Sources & References' section at the end of the report listing clickable Markdown links ([Source Title](URL)) for every web source found in the research notes, along with any internal metrics cited.
+- Follow any revision feedback provided by the reviewer.
+- Return only the final report without conversational introductory filler.
 """
 
 async def supervisor_node(state: AgentState) -> dict:
     llm = _llm().with_structured_output(SupervisorDecision)
+    notes = state.get("research_notes", [])
+    
+    # Create compact digests of recent findings to prevent context window bloating
+    summaries = []
+    for idx, n in enumerate(notes[-4:], 1):
+        clean = n.strip()
+        if len(clean) > 500:
+            clean = clean[:500] + " ...[truncated for summary]"
+        summaries.append(f"[Note {idx}] {clean}")
+    
+    notes_block = "\n---\n".join(summaries) if summaries else "(No research gathered yet)"
     context = (
         f"Task: {state['task']}\n"
-        f"Research notes so far ({len(state.get('research_notes', []))}):\n"
-        + "\n---\n".join(state.get("research_notes", [])[-3:])
-        + f"\nDraft exists: {bool(state.get('draft'))}\n"
+        f"Research rounds completed: {len(notes)} (Max allowed: {MAX_RESEARCH_ROUNDS})\n"
+        f"Recent Research Highlights:\n{notes_block}\n\n"
+        f"Draft exists: {bool(state.get('draft'))}\n"
         f"Approval status: {state.get('approval_status') or 'none'}\n"
     )
     decision = await llm.ainvoke([SystemMessage(content=SUPERVISOR_SYSTEM), HumanMessage(content=context)])
     
     next_agent = decision.next_agent if decision.next_agent in ("researcher", "writer", "end") else "writer"
-    if next_agent == "researcher" and len(state.get("research_notes", [])) >= MAX_RESEARCH_ROUNDS:
+    if next_agent == "researcher" and len(notes) >= MAX_RESEARCH_ROUNDS:
         next_agent = "writer"
         
     return {
@@ -315,30 +349,37 @@ Never answer directly before calling the appropriate tool.
 
 
 async def researcher_node(state: AgentState) -> dict:
-    # Use the tools directly bound to the LLM
     llm_with_tools = _llm().bind_tools(
-    RESEARCH_TOOLS,
-    tool_choice="auto"
-)
+        RESEARCH_TOOLS,
+        tool_choice="auto"
+    )
     
+    prev_notes = state.get("research_notes", [])
+    notes_context = ""
+    if prev_notes:
+        notes_context = "\n\nInformation gathered so far:\n" + "\n---\n".join(prev_notes[-3:])
+
     conversation = [
         SystemMessage(content=RESEARCHER_SYSTEM),
-        HumanMessage(content=f"Task: {state['task']}\nInstructions: {state.get('plan', '')}"),
+        HumanMessage(content=f"Task: {state['task']}\nInstructions: {state.get('plan', '')}{notes_context}"),
     ]
 
-    # Invoke once to let the LLM decide which tool to use
     ai_msg = await llm_with_tools.ainvoke(conversation)
     
-    # If the LLM successfully generated a tool call, we execute it
     if ai_msg.tool_calls:
-        # Just execute the first tool call found
+        tool_map = {t.name: t for t in RESEARCH_TOOLS}
+        notes = []
+        tool_messages = []
         for tool_call in ai_msg.tool_calls:
-         tool_fn = {t.name: t for t in RESEARCH_TOOLS}[tool_call["name"]]
-         result = await tool_fn.ainvoke(tool_call["args"])
+            tool_fn = tool_map.get(tool_call["name"])
+            if tool_fn:
+                result = await tool_fn.ainvoke(tool_call["args"])
+                notes.append(f"Result from {tool_call['name']}: {result}")
+                tool_messages.append(ToolMessage(content=str(result), tool_call_id=tool_call["id"]))
         
         return {
-            "research_notes": [f"Result from {tool_call['name']}: {result}"],
-            "messages": [ai_msg, ToolMessage(content=str(result), tool_call_id=tool_call["id"])]
+            "research_notes": notes,
+            "messages": [ai_msg, *tool_messages]
         }
     
     return {"messages": [ai_msg]}
@@ -411,6 +452,19 @@ def deliver_node(state: AgentState) -> dict:
 # 5. GRAPH ASSEMBLY
 # ==========================================================================
 
+def get_checkpointer():
+    """Initializes a persistent SQLite checkpointer in WAL mode to eliminate
+    Windows file locking deadlocks. Falls back gracefully to MemorySaver if needed."""
+    try:
+        conn = sqlite3.connect(CHECKPOINT_DB_PATH, check_same_thread=False, timeout=15.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        return SqliteSaver(conn)
+    except Exception as exc:
+        print(f"[warn] SQLite checkpointer init failed ({exc}), falling back to MemorySaver.")
+        return MemorySaver()
+
+
 def build_graph():
     os.makedirs(OUTPUT_DIR, exist_ok=True) # Ensure output dir exists
 
@@ -424,22 +478,169 @@ def build_graph():
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", supervisor_route, {"researcher": "researcher", "writer": "writer", "end": END})
     graph.add_edge("researcher", "supervisor")
-    graph.add_edge("writer", "human_approval")
-    graph.add_conditional_edges("human_approval", approval_route, {"deliver": "deliver", "writer": "writer"})
+    # Temporarily bypass human_approval (HITL) and route writer directly to deliver
+    graph.add_edge("writer", "deliver")
+    # graph.add_edge("writer", "human_approval")
+    # graph.add_conditional_edges("human_approval", approval_route, {"deliver": "deliver", "writer": "writer"})
     graph.add_edge("deliver", END)
 
-    # Use MemorySaver to completely eliminate Windows file-locking deadlocks
-    memory = MemorySaver()
-    return graph.compile(checkpointer=memory)
+    checkpointer = get_checkpointer()
+    return graph.compile(checkpointer=checkpointer)
+
+def init_app_db():
+    try:
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        conn = sqlite3.connect(DATABASE_PATH)
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS user_threads (
+                thread_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id),
+                filename TEXT NOT NULL,
+                original_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                uploaded_at TEXT NOT NULL,
+                UNIQUE(user_id, filename)
+            );
+        """)
+        # Migrate legacy documents table if user_id column is missing
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()]
+        if "user_id" not in cols:
+            conn.executescript("""
+                ALTER TABLE documents RENAME TO documents_legacy;
+                CREATE TABLE documents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER REFERENCES users(id),
+                    filename TEXT NOT NULL,
+                    original_name TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    uploaded_at TEXT NOT NULL,
+                    UNIQUE(user_id, filename)
+                );
+                INSERT INTO documents (id, user_id, filename, original_name, file_path, size_bytes, uploaded_at)
+                SELECT id, NULL, filename, original_name, file_path, size_bytes, uploaded_at FROM documents_legacy;
+                DROP TABLE documents_legacy;
+            """)
+        conn.commit()
+        conn.close()
+    except Exception as exc:
+        print(f"[warn] Failed to initialize app database ({exc})")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _app_state["graph"] = build_graph()
+    init_app_db()
     try:
         init_langfuse()
     except Exception as exc:
         print(f"[warn] Langfuse init failed: {exc}")
     yield
+
+
+# ==========================================================================
+# 6. AUTHENTICATION (JWT + bcrypt)
+# ==========================================================================
+
+security = HTTPBearer(auto_error=False)
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: int, email: str) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=JWT_EXPIRE_MINUTES)).timestamp()),
+    }
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> dict:
+    auth_err = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or missing authentication token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise auth_err
+    try:
+        payload = jwt.decode(credentials.credentials, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        user_id = int(payload.get("sub", ""))
+    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, ValueError):
+        raise auth_err
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT id, name, email, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise auth_err
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "created_at": row["created_at"],
+    }
+
+
+def _verify_thread_owner(thread_id: str, user_id: int):
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        row = conn.execute(
+            "SELECT user_id FROM user_threads WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    if row[0] != user_id:
+        raise HTTPException(status_code=403, detail="You do not have access to this thread.")
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=4, max_length=160)
+    password: str = Field(min_length=6, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
 
 # ==========================================================================
@@ -462,7 +663,7 @@ NODE_NAMES = {"supervisor", "researcher", "writer", "human_approval", "deliver"}
 
 
 
-app = FastAPI(title="Supervisor-Researcher-Writer Agent", lifespan=lifespan)
+app = FastAPI(title="Briefline API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -472,54 +673,177 @@ app.add_middleware(
 )
 
 
-def _sse(event_type: str, **data) -> dict:
-    return {"event": event_type, "data": json.dumps({"type": event_type, **data})}
+def _sse(event_type: str, **data):
+    return {
+        "event": event_type,
+        "data": json.dumps(
+            {
+                "type": event_type,
+                **data,
+            }
+        ),
+    }
 
 
-async def _stream_graph(graph_input, config: dict) -> AsyncIterator[dict]:
+async def _stream_graph(graph_input, config: dict):
     graph = _app_state["graph"]
+
     try:
-        async for event in graph.astream_events(graph_input, config=config, version="v2"):
-            kind, name = event["event"], event.get("name", "")
+        async for event in graph.astream_events(
+            graph_input,
+            config=config,
+            version="v2",
+        ):
+            kind = event["event"]
+            name = event.get("name", "")
+
             if kind == "on_chain_start" and name in NODE_NAMES:
                 yield _sse("node_start", node=name)
+
             elif kind == "on_chain_end" and name in NODE_NAMES:
                 yield _sse("node_end", node=name)
+
             elif kind == "on_tool_start":
-                yield _sse("tool_start", tool=name, args=event.get("data", {}).get("input", {}))
+                yield _sse(
+                    "tool_start",
+                    tool=name,
+                    args=event.get("data", {}).get("input", {}),
+                )
+
             elif kind == "on_tool_end":
-                output = event.get("data", {}).get("output")
-                yield _sse("tool_end", tool=name, result=str(output)[:2000])
+                yield _sse(
+                    "tool_end",
+                    tool=name,
+                    result=str(event.get("data", {}).get("output")),
+                )
+
             elif kind == "on_chat_model_stream":
                 chunk = event.get("data", {}).get("chunk")
                 text = getattr(chunk, "content", "") if chunk else ""
+
                 if text:
-                    yield _sse("token", node=event.get("metadata", {}).get("langgraph_node", ""), text=text)
-    except Exception as exc:
-        yield _sse("error", message=str(exc))
+                    yield _sse(
+                        "token",
+                        node=event.get("metadata", {}).get("langgraph_node", ""),
+                        text=text,
+                    )
+
+    except Exception as e:
+        yield _sse("error", message=str(e))
         return
 
     snapshot = await graph.aget_state(config)
+
     if snapshot.next:
-        interrupt_payload = {}
-        for task in snapshot.tasks:
-            if task.interrupts:
-                interrupt_payload = task.interrupts[0].value
-                break
-        yield _sse("interrupt", node="human_approval", data=interrupt_payload)
-    else:
-        yield _sse("final", node="deliver", output=snapshot.values.get("final_output", ""))
+
+        values = snapshot.values
+
+        yield _sse(
+            "interrupt",
+            node="human_approval",
+            task=values.get("task"),
+            draft=values.get("draft"),
+            revision_count=values.get("revision_count", 0),
+        )
+
+        return
+
+    yield _sse(
+        "final",
+        node="deliver",
+        output=snapshot.values.get("final_output", ""),
+    )
+
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
+async def register_user(req: RegisterRequest):
+    email = req.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required.")
+
+    created_at = datetime.now(timezone.utc).isoformat()
+    pw_hash = hash_password(req.password)
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        cur = conn.execute(
+            "INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
+            (name, email, pw_hash, created_at),
+        )
+        conn.commit()
+        user_id = cur.lastrowid
+    finally:
+        conn.close()
+
+    token = create_access_token(user_id, email)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {"id": user_id, "name": name, "email": email, "created_at": created_at},
+    }
+
+
+@app.post("/api/auth/login")
+async def login_user(req: LoginRequest):
+    email = req.email.strip().lower()
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?",
+            (email,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row or not verify_password(req.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    token = create_access_token(row["id"], row["email"])
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": row["id"],
+            "name": row["name"],
+            "email": row["email"],
+            "created_at": row["created_at"],
+        },
+    }
+
+
+@app.get("/api/auth/me")
+async def auth_me(user: dict = Depends(get_current_user)):
+    return user
 
 
 @app.post("/api/chat/start")
-async def start_chat(req: RunRequest):
+async def start_chat(req: RunRequest, user: dict = Depends(get_current_user)):
     thread_id = req.thread_id or str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO user_threads (thread_id, user_id, title, created_at) VALUES (?, ?, ?, ?)",
+            (thread_id, user["id"], req.task[:200], now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
     config = {
         "configurable": {"thread_id": thread_id},
-        "callbacks": [langfuse_handler], 
+        "callbacks": [langfuse_handler],
         "metadata": {
-            "langfuse_session_id": thread_id 
-        }
+            "langfuse_session_id": thread_id,
+            "langfuse_user_id": str(user["id"]),
+        },
     }
     initial_state = {
         "task": req.task,
@@ -544,13 +868,15 @@ async def start_chat(req: RunRequest):
 
 
 @app.post("/api/chat/resume")
-async def resume_chat(req: ResumeRequest):
+async def resume_chat(req: ResumeRequest, user: dict = Depends(get_current_user)):
+    _verify_thread_owner(req.thread_id, user["id"])
     config = {
-        "configurable": {"thread_id": req.thread_id}, 
-        "callbacks": [langfuse_handler], 
+        "configurable": {"thread_id": req.thread_id},
+        "callbacks": [langfuse_handler],
         "metadata": {
-            "langfuse_session_id": req.thread_id 
-        }
+            "langfuse_session_id": req.thread_id,
+            "langfuse_user_id": str(user["id"]),
+        },
     }
     resume_value = {"decision": req.decision, "feedback": req.feedback}
 
@@ -562,13 +888,137 @@ async def resume_chat(req: ResumeRequest):
 
 
 @app.get("/api/chat/{thread_id}/state")
-async def get_state(thread_id: str):
+async def get_state(thread_id: str, user: dict = Depends(get_current_user)):
+    _verify_thread_owner(thread_id, user["id"])
     graph = _app_state["graph"]
     snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
     return {
         "values": {k: v for k, v in snapshot.values.items() if k != "messages"},
         "next": snapshot.next,
         "is_paused": bool(snapshot.next),
+    }
+
+
+@app.post("/api/upload")
+async def upload_pdf(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    """Upload a PDF document for analysis by the researcher agent and register it in app.db."""
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files (.pdf) are currently supported.")
+
+    user_upload_dir = os.path.join(UPLOAD_DIR, f"user_{user['id']}")
+    os.makedirs(user_upload_dir, exist_ok=True)
+    safe_name = _safe_filename(os.path.splitext(file.filename)[0]) + ".pdf"
+    file_path = os.path.join(user_upload_dir, safe_name)
+
+    content = await file.read()
+    with open(file_path, "wb") as f:
+        f.write(content)
+
+    uploaded_at = datetime.now(timezone.utc).isoformat()
+    abs_path = os.path.abspath(file_path).replace("\\", "/")
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.execute(
+            """
+            INSERT INTO documents (user_id, filename, original_name, file_path, size_bytes, uploaded_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, filename) DO UPDATE SET
+                original_name = excluded.original_name,
+                file_path = excluded.file_path,
+                size_bytes = excluded.size_bytes,
+                uploaded_at = excluded.uploaded_at
+            """,
+            (user["id"], safe_name, file.filename, abs_path, len(content), uploaded_at),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "status": "success",
+        "filename": safe_name,
+        "original_name": file.filename,
+        "file_path": abs_path,
+        "size_bytes": len(content),
+        "uploaded_at": uploaded_at,
+    }
+
+
+@app.get("/api/documents")
+async def list_documents(user: dict = Depends(get_current_user)):
+    """List documents owned by the authenticated user."""
+    docs = []
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT id, filename, original_name, file_path, size_bytes, uploaded_at
+            FROM documents
+            WHERE user_id = ?
+            ORDER BY id DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        for r in rows:
+            docs.append({
+                "id": r["id"],
+                "filename": r["filename"],
+                "original_name": r["original_name"],
+                "file_path": r["file_path"],
+                "size_bytes": r["size_bytes"],
+                "uploaded_at": r["uploaded_at"],
+                "exists_on_disk": os.path.exists(r["file_path"]),
+            })
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}")
+    finally:
+        conn.close()
+    return docs
+
+
+@app.delete("/api/documents/{filename}")
+async def delete_document(filename: str, user: dict = Depends(get_current_user)):
+    """Completely delete a user-owned document from both the database and filesystem."""
+    safe_target = os.path.basename(filename)
+    deleted_from_disk = False
+
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        row = conn.execute(
+            "SELECT file_path FROM documents WHERE filename = ? AND user_id = ?",
+            (safe_target, user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Document not found.")
+
+        conn.execute(
+            "DELETE FROM documents WHERE filename = ? AND user_id = ?",
+            (safe_target, user["id"]),
+        )
+        conn.commit()
+
+        target_path = row[0]
+        if os.path.exists(target_path):
+            try:
+                os.remove(target_path)
+                deleted_from_disk = True
+            except Exception as e:
+                print(f"[warn] Could not remove file on disk: {e}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete document: {exc}")
+    finally:
+        conn.close()
+
+    return {
+        "status": "success",
+        "message": f"Document '{safe_target}' deleted completely.",
+        "filename": safe_target,
+        "deleted_from_db": True,
+        "deleted_from_disk": deleted_from_disk,
     }
 
 
