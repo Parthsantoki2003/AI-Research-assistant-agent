@@ -679,6 +679,32 @@ pre,
   }
 }
 
+.topbar-capabilities {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-glass);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .topbar-capabilities {
+    display: none;
+  }
+}
+
 .theme-btn {
   background: var(--bg-subtle);
   border: 1px solid var(--border-glass);

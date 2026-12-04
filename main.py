@@ -25,6 +25,7 @@ call to /api/chat/resume) or a `final` event (approved output delivered).
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import operator
@@ -32,47 +33,54 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import uuid
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, AsyncIterator, Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 import bcrypt
 import jwt
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
 from langfuse import get_client, observe
 from langfuse.langchain import CallbackHandler
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from sse_starlette.sse import EventSourceResponse
-from langgraph.checkpoint.memory import MemorySaver
 from tavily import TavilyClient
-from langfuse.langchain import CallbackHandler
 
 load_dotenv()
-langfuse_handler = CallbackHandler()
-
-
 
 DATABASE_PATH = os.environ.get("DATABASE_PATH", "./app.db")
 CHECKPOINT_DB_PATH = os.environ.get("CHECKPOINT_DB_PATH", "./checkpoints.sqlite")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "./outputs")
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "./uploads")
-JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY") or secrets.token_hex(32)
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    if o.strip()
+]
+JWT_SECRET_KEY = os.environ.get("JWT_SECRET_KEY")
+if not JWT_SECRET_KEY:
+    print("[warn] JWT_SECRET_KEY is not set; generating an ephemeral secret (sessions will reset on restart).")
+    JWT_SECRET_KEY = secrets.token_hex(32)
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "1440"))
 MAX_RESEARCH_ROUNDS = 4
 MAX_REVISIONS = 3
-MAX_TOOL_ROUNDS = 5
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
 # ==========================================================================
@@ -106,9 +114,11 @@ def traced_tool(name: str):
     return decorator
 
 
-# ==========================================================================
-# 2. TOOLS: web search (Tavily), PDF reader, database query, file writer
-# ==========================================================================
+def _get_langfuse_callbacks() -> list:
+    try:
+        return [CallbackHandler()]
+    except Exception:
+        return []
 
 _tavily_client: TavilyClient | None = None
 
@@ -137,26 +147,19 @@ def web_search_tool(query: str, max_results: int = 5) -> str:
 
 @tool("pdf_reader")
 @traced_tool("tool.pdf_reader")
-def pdf_reader_tool(file_path: str, max_pages: int = 30) -> str:
-    """Extract text content from a PDF file on disk."""
+def pdf_reader_tool(file_path: str, max_pages: int = 30, config: RunnableConfig = None) -> str:
+    """Extract text content from a user-owned PDF file in uploads."""
     MAX_CHARS = 12_000
-    target_path = file_path.strip().strip("'\"")
-    if not os.path.exists(target_path):
-        base = os.path.basename(target_path)
-        candidate = os.path.join(UPLOAD_DIR, base)
-        if os.path.exists(candidate):
-            target_path = candidate
-        else:
-            found = None
-            if os.path.exists(UPLOAD_DIR):
-                for root, _, files in os.walk(UPLOAD_DIR):
-                    if base in files:
-                        found = os.path.join(root, base)
-                        break
-            if found:
-                target_path = found
-            else:
-                return f"Error: file not found at '{file_path}' (checked workspace and '{UPLOAD_DIR}')."
+    user_id = (config or {}).get("configurable", {}).get("user_id")
+    if not user_id:
+        return "Error: missing user context for PDF access."
+
+    user_dir = os.path.realpath(os.path.join(UPLOAD_DIR, f"user_{user_id}"))
+    base = os.path.basename(file_path.strip().strip("'\""))
+    target_path = os.path.realpath(os.path.join(user_dir, base))
+
+    if os.path.commonpath([user_dir, target_path]) != user_dir or not os.path.exists(target_path):
+        return f"Error: PDF '{base}' not found in your uploaded documents."
     try:
         reader = PdfReader(target_path)
     except Exception as exc:
@@ -178,26 +181,31 @@ def pdf_reader_tool(file_path: str, max_pages: int = 30) -> str:
     return "\n\n".join(chunks)[:MAX_CHARS]
 
 
-_DISALLOWED_SQL = re.compile(r"\b(insert|update|delete|drop|alter|create|attach|pragma|replace)\b", re.IGNORECASE)
+_DISALLOWED_SQL = re.compile(
+    r"\b(insert|update|delete|drop|alter|create|attach|pragma|replace|users|user_threads|documents|sqlite_master|sqlite_schema)\b",
+    re.IGNORECASE,
+)
 
 
 @tool("database_query")
 @traced_tool("tool.database_query")
 def database_query_tool(sql: str) -> str:
-    """Run a read-only SQL SELECT query against the application database."""
+    """Run a read-only SQL SELECT/WITH query against the analytics tables (projects, metrics)."""
     stripped = sql.strip().rstrip(";")
-    if not stripped.lower().startswith("select"):
-        return "Error: only SELECT statements are allowed."
+    lowered = stripped.lower()
+    if not (lowered.startswith("select") or lowered.startswith("with")):
+        return "Error: only SELECT or WITH statements are allowed."
     if _DISALLOWED_SQL.search(stripped):
-        return "Error: query contains a disallowed keyword."
+        return "Error: query references a disallowed keyword or restricted table."
     if not os.path.exists(DATABASE_PATH):
         return f"Error: database not found at '{DATABASE_PATH}'. Run db_seed.py first."
 
-    conn = sqlite3.connect(DATABASE_PATH)
+    abs_db = os.path.abspath(DATABASE_PATH).replace("\\", "/")
+    conn = sqlite3.connect(f"file:{abs_db}?mode=ro", uri=True)
     try:
         conn.row_factory = sqlite3.Row
-        cur = conn.execute(f"{stripped} LIMIT 50")
-        rows = cur.fetchall()
+        cur = conn.execute(stripped)
+        rows = cur.fetchmany(50)
         cols = [d[0] for d in cur.description] if cur.description else []
     except sqlite3.Error as exc:
         return f"SQL error: {exc}"
@@ -225,7 +233,8 @@ def file_writer_tool(filename: str, content: str, format: str = "markdown") -> s
 
     ext = "md" if format == "markdown" else "json"
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = os.path.join(OUTPUT_DIR, f"{_safe_filename(filename)}_{ts}.{ext}")
+    short_id = uuid.uuid4().hex[:6]
+    path = os.path.join(OUTPUT_DIR, f"{_safe_filename(filename)}_{ts}_{short_id}.{ext}")
 
     try:
         if format == "json":
@@ -252,7 +261,7 @@ class AgentState(TypedDict):
     messages: Annotated[list[dict], operator.add]
     plan: str
     research_notes: Annotated[list[str], operator.add]
-    tool_calls: Annotated[list[dict], operator.add]
+    research_rounds: int
     draft: str
     final_output: str
     next_agent: Literal["researcher", "writer", "supervisor", "end"]
@@ -307,10 +316,11 @@ async def supervisor_node(state: AgentState) -> dict:
             clean = clean[:500] + " ...[truncated for summary]"
         summaries.append(f"[Note {idx}] {clean}")
     
+    rounds = state.get("research_rounds", 0)
     notes_block = "\n---\n".join(summaries) if summaries else "(No research gathered yet)"
     context = (
         f"Task: {state['task']}\n"
-        f"Research rounds completed: {len(notes)} (Max allowed: {MAX_RESEARCH_ROUNDS})\n"
+        f"Research rounds completed: {rounds} (Max allowed: {MAX_RESEARCH_ROUNDS})\n"
         f"Recent Research Highlights:\n{notes_block}\n\n"
         f"Draft exists: {bool(state.get('draft'))}\n"
         f"Approval status: {state.get('approval_status') or 'none'}\n"
@@ -318,7 +328,7 @@ async def supervisor_node(state: AgentState) -> dict:
     decision = await llm.ainvoke([SystemMessage(content=SUPERVISOR_SYSTEM), HumanMessage(content=context)])
     
     next_agent = decision.next_agent if decision.next_agent in ("researcher", "writer", "end") else "writer"
-    if next_agent == "researcher" and len(notes) >= MAX_RESEARCH_ROUNDS:
+    if next_agent == "researcher" and rounds >= MAX_RESEARCH_ROUNDS:
         next_agent = "writer"
         
     return {
@@ -348,7 +358,7 @@ Never answer directly before calling the appropriate tool.
 """
 
 
-async def researcher_node(state: AgentState) -> dict:
+async def researcher_node(state: AgentState, config: RunnableConfig) -> dict:
     llm_with_tools = _llm().bind_tools(
         RESEARCH_TOOLS,
         tool_choice="auto"
@@ -365,6 +375,7 @@ async def researcher_node(state: AgentState) -> dict:
     ]
 
     ai_msg = await llm_with_tools.ainvoke(conversation)
+    next_round = state.get("research_rounds", 0) + 1
     
     if ai_msg.tool_calls:
         tool_map = {t.name: t for t in RESEARCH_TOOLS}
@@ -373,16 +384,20 @@ async def researcher_node(state: AgentState) -> dict:
         for tool_call in ai_msg.tool_calls:
             tool_fn = tool_map.get(tool_call["name"])
             if tool_fn:
-                result = await tool_fn.ainvoke(tool_call["args"])
+                try:
+                    result = await tool_fn.ainvoke(tool_call["args"], config=config)
+                except Exception as exc:
+                    result = f"Tool execution error ({tool_call['name']}): {exc}"
                 notes.append(f"Result from {tool_call['name']}: {result}")
                 tool_messages.append(ToolMessage(content=str(result), tool_call_id=tool_call["id"]))
         
         return {
             "research_notes": notes,
+            "research_rounds": next_round,
             "messages": [ai_msg, *tool_messages]
         }
     
-    return {"messages": [ai_msg]}
+    return {"research_rounds": next_round, "messages": [ai_msg]}
 
 async def writer_node(state: AgentState) -> dict:
     llm = _llm(temperature=0.4)
@@ -648,28 +663,42 @@ class LoginRequest(BaseModel):
 # ==========================================================================
 
 class RunRequest(BaseModel):
-    task: str
+    task: str = Field(min_length=1, max_length=4000)
     thread_id: str | None = None
 
 
 class ResumeRequest(BaseModel):
     thread_id: str
     decision: Literal["approve", "reject"]
-    feedback: str = ""
+    feedback: str = Field(default="", max_length=2000)
 
 
 _app_state: dict = {}
 NODE_NAMES = {"supervisor", "researcher", "writer", "human_approval", "deliver"}
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 
+
+def _check_rate_limit(key: str, max_calls: int, window_sec: int):
+    now = time.monotonic()
+    cutoff = now - window_sec
+    bucket = [t for t in _RATE_BUCKETS[key] if t > cutoff]
+    if len(bucket) >= max_calls:
+        _RATE_BUCKETS[key] = bucket
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please wait a moment and try again.",
+        )
+    bucket.append(now)
+    _RATE_BUCKETS[key] = bucket
 
 
 app = FastAPI(title="Briefline API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -755,7 +784,10 @@ async def _stream_graph(graph_input, config: dict):
     )
 
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
-async def register_user(req: RegisterRequest):
+async def register_user(req: RegisterRequest, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(f"register:{client_ip}", max_calls=10, window_sec=60)
+
     email = req.email.strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
@@ -764,7 +796,7 @@ async def register_user(req: RegisterRequest):
         raise HTTPException(status_code=400, detail="Name is required.")
 
     created_at = datetime.now(timezone.utc).isoformat()
-    pw_hash = hash_password(req.password)
+    pw_hash = await asyncio.to_thread(hash_password, req.password)
 
     conn = sqlite3.connect(DATABASE_PATH)
     try:
@@ -789,7 +821,10 @@ async def register_user(req: RegisterRequest):
 
 
 @app.post("/api/auth/login")
-async def login_user(req: LoginRequest):
+async def login_user(req: LoginRequest, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(f"login:{client_ip}", max_calls=15, window_sec=60)
+
     email = req.email.strip().lower()
     conn = sqlite3.connect(DATABASE_PATH)
     try:
@@ -801,7 +836,8 @@ async def login_user(req: LoginRequest):
     finally:
         conn.close()
 
-    if not row or not verify_password(req.password, row["password_hash"]):
+    valid = bool(row) and await asyncio.to_thread(verify_password, req.password, row["password_hash"])
+    if not valid:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     token = create_access_token(row["id"], row["email"])
@@ -824,6 +860,7 @@ async def auth_me(user: dict = Depends(get_current_user)):
 
 @app.post("/api/chat/start")
 async def start_chat(req: RunRequest, user: dict = Depends(get_current_user)):
+    _check_rate_limit(f"chat:{user['id']}", max_calls=20, window_sec=60)
     thread_id = req.thread_id or str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
 
@@ -838,8 +875,8 @@ async def start_chat(req: RunRequest, user: dict = Depends(get_current_user)):
         conn.close()
 
     config = {
-        "configurable": {"thread_id": thread_id},
-        "callbacks": [langfuse_handler],
+        "configurable": {"thread_id": thread_id, "user_id": user["id"]},
+        "callbacks": _get_langfuse_callbacks(),
         "metadata": {
             "langfuse_session_id": thread_id,
             "langfuse_user_id": str(user["id"]),
@@ -850,7 +887,7 @@ async def start_chat(req: RunRequest, user: dict = Depends(get_current_user)):
         "messages": [{"role": "user", "content": req.task}],
         "plan": "",
         "research_notes": [],
-        "tool_calls": [],
+        "research_rounds": 0,
         "draft": "",
         "final_output": "",
         "next_agent": "supervisor",
@@ -871,8 +908,8 @@ async def start_chat(req: RunRequest, user: dict = Depends(get_current_user)):
 async def resume_chat(req: ResumeRequest, user: dict = Depends(get_current_user)):
     _verify_thread_owner(req.thread_id, user["id"])
     config = {
-        "configurable": {"thread_id": req.thread_id},
-        "callbacks": [langfuse_handler],
+        "configurable": {"thread_id": req.thread_id, "user_id": user["id"]},
+        "callbacks": _get_langfuse_callbacks(),
         "metadata": {
             "langfuse_session_id": req.thread_id,
             "langfuse_user_id": str(user["id"]),
@@ -885,6 +922,24 @@ async def resume_chat(req: ResumeRequest, user: dict = Depends(get_current_user)
             yield evt
 
     return EventSourceResponse(gen())
+
+
+@app.get("/api/chat/threads")
+async def list_threads(user: dict = Depends(get_current_user)):
+    """List recent research threads owned by the authenticated user."""
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT thread_id, title, created_at FROM user_threads WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
+            (user["id"],),
+        ).fetchall()
+        return [
+            {"thread_id": r["thread_id"], "title": r["title"], "created_at": r["created_at"]}
+            for r in rows
+        ]
+    finally:
+        conn.close()
 
 
 @app.get("/api/chat/{thread_id}/state")
@@ -910,7 +965,15 @@ async def upload_pdf(file: UploadFile = File(...), user: dict = Depends(get_curr
     safe_name = _safe_filename(os.path.splitext(file.filename)[0]) + ".pdf"
     file_path = os.path.join(user_upload_dir, safe_name)
 
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="PDF file exceeds the 15 MB size limit.",
+        )
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file content.")
+
     with open(file_path, "wb") as f:
         f.write(content)
 

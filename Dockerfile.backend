@@ -1,0 +1,21 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DATABASE_PATH=/app/data/app.db \
+    CHECKPOINT_DB_PATH=/app/data/checkpoints.sqlite \
+    UPLOAD_DIR=/app/uploads \
+    OUTPUT_DIR=/app/outputs
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY main.py db_seed.py ./
+
+RUN mkdir -p /app/data /app/uploads /app/outputs
+
+EXPOSE 8000
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,14 @@
+.git
+.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+agent-ui/node_modules/
+agent-ui/dist/
+app.db
+checkpoints.sqlite*
+uploads/
+outputs/
+tests/

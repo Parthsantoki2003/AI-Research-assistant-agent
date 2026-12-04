@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import DOMPurify from "dompurify";
 import { marked } from "marked";
 import "./App.css";
 
-const API_ROOT = "http://127.0.0.1:8000";
+const API_ROOT = import.meta.env.VITE_API_URL || "";
 const API_BASE = `${API_ROOT}/api/chat`;
 const TOKEN_KEY = "briefline_auth_token";
 
@@ -277,7 +278,7 @@ async function streamPost(url, body, onEvent, signal, token, onUnauthorized) {
 function RichMarkdown({ content }) {
   const html = useMemo(() => {
     if (!content) return "";
-    return marked.parse(content);
+    return DOMPurify.sanitize(marked.parse(content));
   }, [content]);
 
   return (
@@ -618,6 +619,7 @@ export default function App() {
       .catch(() => {
         if (!cancelled) {
           localStorage.removeItem(TOKEN_KEY);
+          sessionStorage.removeItem(TOKEN_KEY);
           setToken("");
           setCurrentUser(null);
           setAuthChecked(true);
@@ -648,10 +650,34 @@ export default function App() {
   }, [token, handleLogout]);
 
   useEffect(() => {
-    if (currentUser) {
-      fetchDocuments();
-    }
-  }, [currentUser, fetchDocuments]);
+    if (!currentUser || !token) return;
+    fetchDocuments();
+    fetch(`${API_ROOT}/api/chat/threads`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          setHistory(
+            rows.map((t) => ({
+              threadId: t.thread_id,
+              query: t.title,
+              statusLabel: "Saved",
+              completedNodes: ["supervisor", "researcher", "writer", "deliver"],
+              journeySteps: [],
+              streamedDraft: "",
+              pendingApproval: null,
+              finalOutput: "",
+              timestamp: new Date(t.created_at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [currentUser, token, fetchDocuments]);
 
   useEffect(() => {
     let mounted = true;
@@ -703,7 +729,6 @@ export default function App() {
     isRunning,
     completedNodes,
     journeySteps,
-    streamedDraft,
     pendingApproval,
     finalOutput,
   ]);
@@ -869,11 +894,11 @@ export default function App() {
     }
   };
 
-  const startResearch = async (customPrompt) => {
+  const startResearch = async (customPrompt, includeAttachment = true) => {
     let query = (customPrompt ?? promptInput).trim();
     if (!query || isRunning) return;
 
-    if (attachedFile) {
+    if (includeAttachment && attachedFile) {
       query += ` (Reference document: ${attachedFile.file_path || attachedFile.filename})`;
     }
 
@@ -947,10 +972,11 @@ export default function App() {
     setStreamedDraft("");
     setPendingApproval(null);
     setFinalOutput("");
+    setAttachedFile(null);
     setErrorMsg("");
   };
 
-  const handleLoadHistory = (item) => {
+  const handleLoadHistory = async (item) => {
     if (isRunning) return;
     setThreadId(item.threadId);
     setActiveQuery(item.query);
@@ -961,6 +987,20 @@ export default function App() {
     setPendingApproval(item.pendingApproval);
     setFinalOutput(item.finalOutput);
     setErrorMsg("");
+
+    if (!item.finalOutput && token) {
+      try {
+        const res = await fetch(`${API_ROOT}/api/chat/${item.threadId}/state`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const vals = data.values || {};
+          if (vals.final_output) setFinalOutput(vals.final_output);
+          else if (vals.draft) setStreamedDraft(vals.draft);
+        }
+      } catch (_) {}
+    }
   };
 
   const reportMarkdown = finalOutput || pendingApproval?.draft || streamedDraft;
@@ -1001,13 +1041,7 @@ export default function App() {
   }
 
   if (!currentUser) {
-    return (
-      <AuthScreen
-        onAuthSuccess={handleAuthSuccess}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-      />
-    );
+    return <AuthScreen onAuthSuccess={handleAuthSuccess} />;
   }
 
   return (
@@ -1139,6 +1173,7 @@ export default function App() {
                                   : {
                                       filename: doc.filename,
                                       original_name: doc.original_name,
+                                      file_path: doc.file_path,
                                       size_bytes: doc.size_bytes,
                                     }
                               )
@@ -1154,33 +1189,6 @@ export default function App() {
               )}
             </>
           )}
-        </div>
-
-        <div className="sidebar-footer">
-          <div className="sidebar-label">How Briefline Helps</div>
-          <div className="capability-pill-list">
-            <div className="capability-item">
-              <span className="capability-dot web" />
-              <div>
-                <div className="capability-text">One-Line to Detailed Guide</div>
-                <div className="capability-sub">Expand simple ideas into full plans</div>
-              </div>
-            </div>
-            <div className="capability-item">
-              <span className="capability-dot sql" />
-              <div>
-                <div className="capability-text">Live Web &amp; PDF Answers</div>
-                <div className="capability-sub">Up-to-date facts &amp; document insights</div>
-              </div>
-            </div>
-            <div className="capability-item">
-              <span className="capability-dot pdf" />
-              <div>
-                <div className="capability-text">Actionable Formatting</div>
-                <div className="capability-sub">Clear steps, checklists &amp; tables</div>
-              </div>
-            </div>
-          </div>
         </div>
 
         <div className="sidebar-account">
@@ -1232,6 +1240,21 @@ export default function App() {
                 ? processHeadline.title
                 : "Research Engine Ready"}
             </span>
+          </div>
+
+          <div className="topbar-capabilities">
+            <div className="topbar-cap-pill" title="Expand simple ideas into full plans">
+              <span className="capability-dot web" />
+              <span>One-Line to Guide</span>
+            </div>
+            <div className="topbar-cap-pill" title="Up-to-date facts & document insights">
+              <span className="capability-dot sql" />
+              <span>Live Web &amp; PDF</span>
+            </div>
+            <div className="topbar-cap-pill" title="Clear steps, checklists & tables">
+              <span className="capability-dot pdf" />
+              <span>Actionable Format</span>
+            </div>
           </div>
         </header>
 
@@ -1323,7 +1346,7 @@ export default function App() {
                     type="button"
                     className="idea-pill"
                     disabled={isRunning}
-                    onClick={() => startResearch(idea.prompt)}
+                    onClick={() => startResearch(idea.prompt, false)}
                   >
                     <span className="idea-tag">{idea.tag}</span>
                     <span>{idea.label}</span>
@@ -1343,7 +1366,7 @@ export default function App() {
                       isRunning ? "active" : finalOutput ? "done" : ""
                     }`}
                   >
-                    {finalOutput ? "✓" : "✦"}
+                    {finalOutput ? "✓" : <BrandMark />}
                   </div>
                   <div>
                     <h3 className="process-stage-title">{processHeadline.title}</h3>
