@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Briefline — Dark Studio Landing</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070913;
+      --card: rgba(255,255,255,0.04);
+      --border: rgba(255,255,255,0.1);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --gradient: linear-gradient(135deg, #7c3aed 0%, #4f46e5 52%, #06b6d4 100%);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, sans-serif;
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px),
+        radial-gradient(circle at 20% 15%, rgba(124,58,237,0.28), transparent 42%),
+        radial-gradient(circle at 82% 75%, rgba(6,182,212,0.18), transparent 42%);
+      background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 24px 0; border-bottom: 1px solid var(--border);
+    }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.04em; font-size: 15px; }
+    .orb {
+      width: 34px; height: 34px; border-radius: 10px; background: var(--gradient);
+      display: flex; align-items: center; justify-content: center; font-weight: 800;
+    }
+    .btn {
+      padding: 10px 20px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 13.5px;
+      background: var(--gradient); color: #fff; display: inline-flex; align-items: center;
+      box-shadow: 0 8px 24px -4px rgba(124,58,237,0.4);
+    }
+    .hero { padding: 80px 0 56px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 40px; align-items: center; }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 6px;
+      background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3);
+      color: #34d399; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: clamp(34px, 4.4vw, 50px); font-weight: 800; line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 16px; }
+    h1 span { background: linear-gradient(135deg, #c4b5fd 0%, #67e8f9 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .lead { color: var(--muted); font-size: 15.5px; margin: 0 0 28px; }
+
+    .flow-panel {
+      background: rgba(17,24,44,0.8); border: 1px solid var(--border); border-radius: 18px; padding: 24px;
+      backdrop-filter: blur(16px);
+    }
+    .flow-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #67e8f9; margin-bottom: 16px; }
+    .flow-step {
+      display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .flow-step:last-child { border-bottom: none; }
+    .flow-idx {
+      font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 600;
+      color: #c4b5fd; padding-top: 2px;
+    }
+    .flow-step h4 { margin: 0 0 2px; font-size: 14px; }
+    .flow-step p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; padding: 40px 0 80px; }
+    @media (max-width: 780px) { .grid-3 { grid-template-columns: 1fr; } }
+    .glass-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px;
+    }
+    .glass-card h3 { margin: 0 0 8px; font-size: 16px; }
+    .glass-card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+    footer { border-top: 1px solid var(--border); padding: 24px 0; text-align: center; font-size: 12.5px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">
+        <div class="orb">B</div>
+        <span>BRIEFLINE</span>
+      </div>
+      <a href="http://localhost:5173" class="btn">Sign In to Studio</a>
+    </header>
+
+    <section class="hero">
+      <div>
+        <div class="pill">Multi-Agent Pipeline Operational</div>
+        <h1>One sentence in. <span>Decision-ready</span> guide out.</h1>
+        <p class="lead">Briefline pairs fast Groq inference with live Tavily web search and private PDF analysis—turning any quick question into a structured, exportable Markdown guide.</p>
+        <a href="http://localhost:5173" class="btn">Start Using Briefline</a>
+      </div>
+
+      <div class="flow-panel">
+        <div class="flow-title">How Briefline Works</div>
+        <div class="flow-step">
+          <div class="flow-idx">01</div>
+          <div>
+            <h4>Enter Your One-Liner</h4>
+            <p>Type a simple question, everyday goal, or rough prompt—whatever you need help with.</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-idx">02</div>
+          <div>
+            <h4>Understands What You Need</h4>
+            <p>Briefline breaks down your request and picks the right sources to check.</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-idx">03</div>
+          <div>
+            <h4>Checks Live Web &amp; PDFs</h4>
+            <p>Gathers up-to-date facts from the web and key details from your uploaded PDFs.</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-idx">04</div>
+          <div>
+            <h4>Writes a Clear Guide</h4>
+            <p>Turns everything into easy-to-read steps, tables, and clickable source links.</p>
+          </div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-idx">05</div>
+          <div>
+            <h4>Save &amp; Revisit Anytime</h4>
+            <p>Copy, download as Markdown, or revisit your saved guides in your workspace.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid-3">
+      <div class="glass-card">
+        <h3>Everyday &amp; Pro Prompts</h3>
+        <p>Refine rough ideas into detailed prompts, build study plans, or compare complex technologies.</p>
+      </div>
+      <div class="glass-card">
+        <h3>Private PDF Workspace</h3>
+        <p>Upload PDFs up to 15 MB, attach them to any question, and delete them permanently anytime.</p>
+      </div>
+      <div class="glass-card">
+        <h3>Transparent Progress</h3>
+        <p>Real-time SSE updates show every research step clearly without exposing raw code.</p>
+      </div>
+    </section>
+
+    <footer>Briefline · FastAPI · LangGraph · React · Tavily</footer>
+  </div>
+</body>
+</html>

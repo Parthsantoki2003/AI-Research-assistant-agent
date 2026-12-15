@@ -13,6 +13,9 @@ services:
       UPLOAD_DIR: /app/uploads
       OUTPUT_DIR: /app/outputs
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      CLAMD_HOST: clamd
+      CLAMD_PORT: "3310"
+      ANTIVIRUS_ENABLED: "true"
     ports:
       - "8000:8000"
     volumes:
@@ -38,7 +41,23 @@ services:
     ports:
       - "5173:80"
 
+  clamd:
+    image: clamav/clamav:stable
+    container_name: briefline-clamd
+    restart: unless-stopped
+    environment:
+      - CLAMAV_NO_FRESHCLAM=true
+    volumes:
+      - clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdscan", "--version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
 volumes:
   briefline_data:
   briefline_uploads:
   briefline_outputs:
+  clamav_db:

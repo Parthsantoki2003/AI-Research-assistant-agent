@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Briefline — Bento Overview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --dark: #070913;
+      --border: #e2e8f0;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --gradient: linear-gradient(135deg, #7c3aed 0%, #4f46e5 52%, #06b6d4 100%);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Plus Jakarta Sans", -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 24px 72px; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 48px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .orb {
+      width: 32px; height: 32px; border-radius: 9px; background: var(--gradient);
+      color: #fff; display: flex; align-items: center; justify-content: center;
+    }
+    .btn {
+      padding: 10px 20px; border-radius: 10px; background: var(--gradient); color: #fff;
+      text-decoration: none; font-weight: 700; font-size: 13.5px;
+    }
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 18px;
+    }
+    .tile {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 28px;
+      box-shadow: 0 4px 18px -6px rgba(15,23,42,0.06);
+    }
+    .tile-dark {
+      background: var(--dark); color: #f8fafc; border-color: rgba(255,255,255,0.1);
+      background-image: radial-gradient(circle at 85% 15%, rgba(124,58,237,0.32), transparent 50%);
+    }
+    .tile-dark p { color: #94a3b8; }
+    .span-8 { grid-column: span 8; }
+    .span-4 { grid-column: span 4; }
+    .span-6 { grid-column: span 6; }
+    .span-12 { grid-column: span 12; }
+    @media (max-width: 860px) {
+      .span-8, .span-4, .span-6 { grid-column: span 12; }
+    }
+    .tag {
+      display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: #6d28d9; background: rgba(124,58,237,0.09);
+      padding: 4px 10px; border-radius: 999px; margin-bottom: 14px;
+    }
+    .tile-dark .tag { color: #67e8f9; background: rgba(6,182,212,0.14); }
+    h1 { font-size: clamp(30px, 3.8vw, 44px); font-weight: 800; line-height: 1.12; letter-spacing: -0.03em; margin: 0 0 14px; }
+    h2 { font-size: 20px; font-weight: 800; margin: 0 0 8px; letter-spacing: -0.02em; }
+    p { margin: 0; font-size: 14px; color: var(--muted); }
+    .mini-list { margin: 16px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+    .mini-list li {
+      padding: 10px 14px; border-radius: 10px; background: var(--bg);
+      border: 1px solid var(--border); font-size: 13px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <div class="orb">B</div>
+        <span>BRIEFLINE</span>
+      </div>
+      <a href="http://localhost:5173" class="btn">Open Workspace</a>
+    </div>
+
+    <div class="bento">
+      <div class="tile tile-dark span-8">
+        <div class="tag">One-Line Guide Studio</div>
+        <h1>Ask in one sentence. Get a complete, structured guide.</h1>
+        <p style="max-width: 540px; margin-bottom: 24px;">Whether you are refining an AI prompt, planning a study schedule, or researching a technical topic, Briefline coordinates web search and PDF reading to deliver a clean Markdown report.</p>
+        <a href="http://localhost:5173" class="btn">Try Briefline Now</a>
+      </div>
+
+      <div class="tile span-4">
+        <div class="tag">5 Simple Steps</div>
+        <h2>How It Works</h2>
+        <ul class="mini-list">
+          <li>1. Type your one-line question or idea</li>
+          <li>2. Briefline plans what to look up</li>
+          <li>3. Checks live web &amp; your PDFs</li>
+          <li>4. Writes a clear, structured guide</li>
+          <li>5. Copy, download, or save for later</li>
+        </ul>
+      </div>
+
+      <div class="tile span-6">
+        <div class="tag">Live Citations</div>
+        <h2>Real-Time Web Grounding</h2>
+        <p>Powered by Tavily advanced search, Briefline verifies facts across multiple rounds and attaches clickable source links at the bottom of every guide.</p>
+      </div>
+
+      <div class="tile span-6">
+        <div class="tag">Private &amp; Secure</div>
+        <h2>User-Scoped PDFs &amp; JWT Auth</h2>
+        <p>Upload PDFs directly into your private library, attach them to any question, and manage your data with bcrypt + JWT authentication.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

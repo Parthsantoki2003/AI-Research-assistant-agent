@@ -538,6 +538,8 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
 
   const [promptInput, setPromptInput] = useState("");
+  const [depth, setDepth] = useState("medium");
+  const [followUpInput, setFollowUpInput] = useState("");
   const [activeQuery, setActiveQuery] = useState("");
   const [threadId, setThreadId] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
@@ -894,7 +896,7 @@ export default function App() {
     }
   };
 
-  const startResearch = async (customPrompt, includeAttachment = true) => {
+  const startResearch = async (customPrompt, includeAttachment = true, continueThreadId = null) => {
     let query = (customPrompt ?? promptInput).trim();
     if (!query || isRunning) return;
 
@@ -902,13 +904,17 @@ export default function App() {
       query += ` (Reference document: ${attachedFile.file_path || attachedFile.filename})`;
     }
 
-    setPromptInput("");
+    if (continueThreadId) {
+      setFollowUpInput("");
+    } else {
+      setPromptInput("");
+      setThreadId(null);
+      setJourneySteps([]);
+    }
     setActiveQuery(query);
-    setThreadId(null);
     setActiveNode("supervisor");
     setCompletedNodes([]);
     setActiveTool(null);
-    setJourneySteps([]);
     setStreamedDraft("");
     setPendingApproval(null);
     setFinalOutput("");
@@ -920,7 +926,7 @@ export default function App() {
 
     await streamPost(
       `${API_BASE}/start`,
-      { task: query },
+      { task: query, thread_id: continueThreadId, depth },
       handleEvent,
       abortRef.current.signal,
       token,
@@ -1000,6 +1006,30 @@ export default function App() {
           else if (vals.draft) setStreamedDraft(vals.draft);
         }
       } catch (_) {}
+    }
+  };
+
+  const handleDeleteThread = async (tid, e) => {
+    e?.stopPropagation();
+    if (!token || isRunning) return;
+    try {
+      const res = await fetch(`${API_ROOT}/api/chat/${encodeURIComponent(tid)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`Delete failed with HTTP ${res.status}`);
+      }
+      setHistory((prev) => prev.filter((item) => item.threadId !== tid));
+      if (threadId === tid) {
+        handleNewResearch();
+      }
+    } catch (err) {
+      setErrorMsg(`Failed to delete inquiry: ${err.message}`);
     }
   };
 
@@ -1103,18 +1133,33 @@ export default function App() {
               ) : (
                 <div className="history-list">
                   {history.map((item) => (
-                    <button
+                    <div
                       key={item.threadId}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       className={`history-card ${item.threadId === threadId ? "active" : ""}`}
                       onClick={() => handleLoadHistory(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") handleLoadHistory(item);
+                      }}
                     >
-                      <div className="history-title">{item.query}</div>
+                      <div className="history-card-top">
+                        <div className="history-title">{item.query}</div>
+                        <button
+                          type="button"
+                          className="btn-del-doc"
+                          title="Delete inquiry"
+                          aria-label="Delete inquiry"
+                          onClick={(e) => handleDeleteThread(item.threadId, e)}
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
                       <div className="history-meta">
                         <span>{item.statusLabel}</span>
                         <span>{item.timestamp}</span>
                       </div>
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -1337,6 +1382,29 @@ export default function App() {
               )}
             </form>
 
+            <div className="depth-bar">
+              <span className="quick-label">Search Depth &amp; Detail</span>
+              <div className="depth-options" role="group" aria-label="Search depth">
+                {[
+                  { id: "low", label: "Low", hint: "Quick summary" },
+                  { id: "medium", label: "Medium", hint: "Balanced guide" },
+                  { id: "high", label: "High", hint: "Detailed tables" },
+                  { id: "ultra_high", label: "Ultra High", hint: "Deep-dive" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isRunning}
+                    className={`depth-pill ${depth === opt.id ? "active" : ""}`}
+                    onClick={() => setDepth(opt.id)}
+                    title={opt.hint}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="quick-ideas">
               <span className="quick-label">Explore Topics</span>
               <div className="quick-ideas-grid">
@@ -1538,6 +1606,33 @@ export default function App() {
                   </div>
                 )}
               </div>
+            </section>
+          )}
+          {/* 6. FOLLOW-UP MESSAGE BAR (Shown after a guide is delivered) */}
+          {finalOutput && threadId && !isRunning && (
+            <section className="followup-card">
+              <form
+                className="prompt-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  startResearch(followUpInput, true, threadId);
+                }}
+              >
+                <input
+                  type="text"
+                  className="followup-input"
+                  placeholder="Ask a follow-up question or request changes on this guide..."
+                  value={followUpInput}
+                  onChange={(e) => setFollowUpInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn-dispatch"
+                  disabled={!followUpInput.trim()}
+                >
+                  Ask Follow-Up
+                </button>
+              </form>
             </section>
           )}
         </main>

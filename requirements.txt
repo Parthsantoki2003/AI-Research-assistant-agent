@@ -15,3 +15,4 @@ aiosqlite
 PyJWT
 bcrypt
 python-multipart
+pyclamd==0.4.0

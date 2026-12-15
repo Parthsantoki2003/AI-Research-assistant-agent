@@ -332,7 +332,7 @@ pre,
 .doc-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .doc-card {
@@ -430,6 +430,12 @@ pre,
   color: #070913;
 }
 
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .history-card {
   width: 100%;
   text-align: left;
@@ -454,7 +460,15 @@ pre,
   border-color: var(--primary-border);
 }
 
+.history-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .history-title {
+  flex: 1;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
@@ -945,6 +959,72 @@ pre,
   cursor: pointer;
   padding: 0 3px;
   font-size: 12px;
+}
+
+.depth-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.depth-options {
+  display: inline-flex;
+  gap: 6px;
+  background: var(--bg-subtle);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+}
+
+.depth-pill {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.depth-pill:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.depth-pill.active {
+  background: var(--gradient-brand);
+  color: #ffffff;
+  box-shadow: 0 4px 12px -2px rgba(124, 58, 237, 0.35);
+}
+
+.followup-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.followup-input {
+  flex: 1;
+  height: 44px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-glass);
+  border-radius: 10px;
+  padding: 0 14px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.followup-input:focus {
+  border-color: var(--primary-bright);
+  box-shadow: 0 0 0 3px var(--primary-soft);
 }
 
 .quick-ideas {
