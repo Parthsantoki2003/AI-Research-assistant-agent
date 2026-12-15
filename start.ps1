@@ -6,13 +6,15 @@ $FrontendDir = Join-Path $RootDir "agent-ui"
 
 if (-not (Test-Path $VenvUvicorn)) {
     Write-Host "[ERROR] Virtual environment not found at: $VenvUvicorn" -ForegroundColor Red
-    Write-Host "Run: python -m venv venv; .\venv\Scripts\pip install -r requirements.txt" -ForegroundColor Yellow
+    Write-Host "Setup: python -m venv venv; .\venv\Scripts\pip install -r requirements.txt" -ForegroundColor Yellow
+    Write-Host "Then run: .\start.ps1" -ForegroundColor Yellow
     exit 1
 }
 
 if (-not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
     Write-Host "[ERROR] Frontend dependencies not installed in: $FrontendDir" -ForegroundColor Red
-    Write-Host "Run: cd agent-ui; npm install" -ForegroundColor Yellow
+    Write-Host "Setup: cd agent-ui; npm install; cd .." -ForegroundColor Yellow
+    Write-Host "Then run: .\start.ps1" -ForegroundColor Yellow
     exit 1
 }
 

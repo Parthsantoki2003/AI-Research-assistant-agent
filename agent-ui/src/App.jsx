@@ -71,6 +71,73 @@ function IconLogOut() {
   );
 }
 
+function IconCheck({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+function IconSearch() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="7" />
+      <line x1="20" y1="20" x2="16.65" y2="16.65" />
+    </svg>
+  );
+}
+
+function IconDatabase() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+      <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3" />
+    </svg>
+  );
+}
+
+function IconShieldCheck() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <polyline points="9 12 11 14 15 10" />
+    </svg>
+  );
+}
+
+function IconAlert() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+      <circle cx="12" cy="12" r="10" />
+    </svg>
+  );
+}
+
+function IconChevronDown({ rotated = false }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{
+        transition: "transform 0.2s ease",
+        transform: rotated ? "rotate(180deg)" : "rotate(0deg)",
+      }}
+    >
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  );
+}
+
 marked.setOptions({
   gfm: true,
   breaks: true,
@@ -79,22 +146,22 @@ marked.setOptions({
 const WORKFLOW_STAGES = [
   {
     id: "supervisor",
-    label: "1. Understand Idea",
+    label: "Understand Idea",
     desc: "Breaking down your prompt",
   },
   {
     id: "researcher",
-    label: "2. Gather Insights",
+    label: "Gather Insights",
     desc: "Checking live sources & docs",
   },
   {
     id: "writer",
-    label: "3. Draft Guide",
+    label: "Draft Guide",
     desc: "Structuring clear steps",
   },
   {
     id: "deliver",
-    label: "4. Ready to Read",
+    label: "Ready to Read",
     desc: "Formatted & exportable",
   },
 ];
@@ -143,6 +210,49 @@ function describeToolAction(toolName, args, isDone) {
       : "Checking structured analytical records…";
   }
   return isDone ? "Completed research verification step" : "Gathering supporting evidence…";
+}
+
+function formatActivityStep(step) {
+  if (step.tool === "web_search") {
+    const query =
+      step.args?.query ||
+      (step.label || "")
+        .replace(/^(Gathered live web insights on|Searching the live web for)\s*/i, "")
+        .replace(/^["“]|["”…]$/g, "")
+        .trim();
+    return {
+      kind: "search",
+      tag: "Web Search",
+      text: query || "Live web publications & market sources",
+    };
+  }
+  if (step.tool === "pdf_reader") {
+    const file = step.args?.file_path || "Uploaded PDF document";
+    return {
+      kind: "pdf",
+      tag: "PDF Reader",
+      text: file,
+    };
+  }
+  if (step.tool === "database_query") {
+    return {
+      kind: "database",
+      tag: "Data Lookup",
+      text: step.args?.sql || step.args?.query || "Structured analytical records",
+    };
+  }
+  if (step.tool === "structured_file_writer") {
+    return {
+      kind: "export",
+      tag: "Deliverable",
+      text: step.status === "done" || step.done ? "Saved final report output" : "Saving final report output…",
+    };
+  }
+  return {
+    kind: "verify",
+    tag: "Research Step",
+    text: step.label || "Supporting research step",
+  };
 }
 
 function getLiveProcessHeadline(activeNode, activeTool, pendingApproval, hasFinal) {
@@ -248,7 +358,10 @@ async function streamPost(url, body, onEvent, signal, token, onUnauthorized) {
         try {
           const parsed = JSON.parse(dataLine.slice(5).trim());
           onEvent(parsed);
-        } catch (_) {}
+        } catch (_) {
+          console.warn("Briefline: failed to parse SSE frame:", dataLine.slice(0, 200));
+          onEvent({ type: "error", message: "Received invalid data from the research stream." });
+        }
       }
 
       if (done) {
@@ -548,6 +661,7 @@ export default function App() {
   const [completedNodes, setCompletedNodes] = useState([]);
   const [activeTool, setActiveTool] = useState(null);
   const [journeySteps, setJourneySteps] = useState([]);
+  const [activityExpanded, setActivityExpanded] = useState(true);
 
   const [streamedDraft, setStreamedDraft] = useState("");
   const [pendingApproval, setPendingApproval] = useState(null);
@@ -754,14 +868,17 @@ export default function App() {
     }
 
     if (evt.type === "tool_start") {
-      const stepId = `${Date.now()}-${Math.random()}`;
-      setActiveTool({ id: stepId, tool: evt.tool, args: evt.args });
+      const stepId = evt.run_id || `${Date.now()}-${Math.random()}`;
+      setActiveTool({ id: stepId, runId: evt.run_id || null, tool: evt.tool, args: evt.args });
       setJourneySteps((prev) => [
         ...prev,
         {
           id: stepId,
+          runId: evt.run_id || null,
           label: describeToolAction(evt.tool, evt.args, false),
+          status: "running",
           done: false,
+          error: null,
           tool: evt.tool,
           args: evt.args,
         },
@@ -769,19 +886,34 @@ export default function App() {
       return;
     }
 
-    if (evt.type === "tool_end") {
+    if (evt.type === "tool_end" || evt.type === "tool_error") {
       setActiveTool(null);
+      const isFailed = evt.type === "tool_error" || evt.ok === false;
+      const errDetail = isFailed ? evt.error || "Tool execution failed" : null;
+
       setJourneySteps((prev) => {
         const copy = [...prev];
-        for (let i = copy.length - 1; i >= 0; i--) {
-          if (copy[i].tool === evt.tool && !copy[i].done) {
-            copy[i] = {
-              ...copy[i],
-              done: true,
-              label: describeToolAction(copy[i].tool, copy[i].args, true),
-            };
-            break;
-          }
+        let matchIdx = -1;
+
+        if (evt.run_id) {
+          matchIdx = copy.findIndex((s) => s.runId === evt.run_id);
+        }
+        if (matchIdx === -1) {
+          matchIdx = copy.findIndex(
+            (s) => s.tool === evt.tool && (s.status === "running" || (!s.status && !s.done))
+          );
+        }
+
+        if (matchIdx !== -1) {
+          copy[matchIdx] = {
+            ...copy[matchIdx],
+            status: isFailed ? "error" : "done",
+            done: !isFailed,
+            error: errDetail,
+            label: isFailed
+              ? `${copy[matchIdx].tool} failed`
+              : describeToolAction(copy[matchIdx].tool, copy[matchIdx].args, true),
+          };
         }
         return copy;
       });
@@ -817,7 +949,19 @@ export default function App() {
     if (evt.type === "final") {
       setActiveNode(null);
       setActiveTool(null);
-      setCompletedNodes(["supervisor", "researcher", "writer", "deliver"]);
+      setCompletedNodes((prev) => (prev.includes("deliver") ? prev : [...prev, "deliver"]));
+      setJourneySteps((prev) =>
+        prev.map((step) =>
+          step.status === "running" || (!step.status && !step.done)
+            ? {
+                ...step,
+                status: "error",
+                done: false,
+                error: step.error || "Did not finish before report generation",
+              }
+            : step
+        )
+      );
       setFinalOutput(evt.output || "");
       setPendingApproval(null);
       setIsRunning(false);
@@ -827,6 +971,18 @@ export default function App() {
     if (evt.type === "error") {
       setErrorMsg(evt.message || "An unexpected issue occurred while processing your request.");
       setActiveTool(null);
+      setJourneySteps((prev) =>
+        prev.map((step) =>
+          step.status === "running" || (!step.status && !step.done)
+            ? {
+                ...step,
+                status: "error",
+                done: false,
+                error: step.error || evt.message || "Interrupted by error",
+              }
+            : step
+        )
+      );
       setIsRunning(false);
     }
   }, []);
@@ -1425,79 +1581,217 @@ export default function App() {
           </section>
 
           {/* 3. LIVE PROCESS NARRATOR & PROGRESS (Visible once a query starts) */}
-          {activeQuery && (
-            <section className="process-banner">
-              <div className="process-status-row">
-                <div className="process-headline-group">
-                  <div
-                    className={`process-spinner ${
-                      isRunning ? "active" : finalOutput ? "done" : ""
-                    }`}
-                  >
-                    {finalOutput ? "✓" : <BrandMark />}
-                  </div>
-                  <div>
-                    <h3 className="process-stage-title">{processHeadline.title}</h3>
-                    <p className="process-stage-sub">{processHeadline.subtitle}</p>
-                  </div>
-                </div>
-              </div>
+          {activeQuery && (() => {
+            const activeStageIdx = WORKFLOW_STAGES.findIndex((s) => s.id === activeNode);
+            const completedStageCount = WORKFLOW_STAGES.filter((s) =>
+              completedNodes.includes(s.id)
+            ).length;
 
-              <div className="stage-track">
-                {WORKFLOW_STAGES.map((stage, idx) => {
-                  const isStageActive = activeNode === stage.id;
-                  const isStageCompleted = completedNodes.includes(stage.id);
+            const getStepStatus = (step) =>
+              step.status || (step.done ? "done" : "running");
 
-                  return (
+            const doneStepCount = journeySteps.filter((s) => getStepStatus(s) === "done").length;
+            const failedStepCount = journeySteps.filter((s) => getStepStatus(s) === "error").length;
+            const runningStepCount = journeySteps.filter((s) => getStepStatus(s) === "running").length;
+            const totalStepCount = journeySteps.length;
+
+            const progressPercent = Math.round(
+              (completedStageCount / WORKFLOW_STAGES.length) * 100
+            );
+
+            const statusBadge = finalOutput
+              ? { tone: "done", label: "Completed" }
+              : pendingApproval
+                ? { tone: "review", label: "Review Needed" }
+                : activeStageIdx >= 0
+                  ? { tone: "live", label: `Step ${activeStageIdx + 1} of ${WORKFLOW_STAGES.length}` }
+                  : { tone: "live", label: "In Progress" };
+
+            let activitySummaryText = `${doneStepCount} of ${totalStepCount} completed`;
+            if (runningStepCount === 0) {
+              if (failedStepCount > 0 && doneStepCount > 0) {
+                activitySummaryText = `${doneStepCount} completed · ${failedStepCount} failed`;
+              } else if (failedStepCount > 0) {
+                activitySummaryText = `${failedStepCount} failed`;
+              } else {
+                activitySummaryText = `${doneStepCount} ${doneStepCount === 1 ? "step" : "steps"} completed`;
+              }
+            }
+
+            const activitySummaryTone =
+              runningStepCount > 0
+                ? "live"
+                : failedStepCount > 0
+                  ? "error"
+                  : "done";
+
+            return (
+              <section className="process-banner">
+                <div className="process-status-row">
+                  <div className="process-headline-group">
                     <div
-                      key={stage.id}
-                      className={`stage-pill ${
-                        isStageActive ? "active" : isStageCompleted ? "completed" : ""
+                      className={`process-spinner ${
+                        finalOutput ? "done" : pendingApproval ? "review" : isRunning ? "active" : ""
                       }`}
                     >
-                      <div className="stage-num">
-                        {isStageCompleted && !isStageActive ? "✓" : idx + 1}
-                      </div>
-                      <div>
-                        <div className="stage-label">{stage.label}</div>
-                        <div className="stage-desc">{stage.desc}</div>
-                      </div>
+                      {finalOutput ? <IconCheck size={16} /> : <BrandMark />}
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="process-headline-text">
+                      <h3 className="process-stage-title">{processHeadline.title}</h3>
+                      <p className="process-stage-sub">{processHeadline.subtitle}</p>
+                    </div>
+                  </div>
 
-              {journeySteps.length > 0 && (
-                <div className="journey-log">
-                  {journeySteps.map((step) => (
-                    <div
-                      key={step.id}
-                      className={`journey-chip ${step.done ? "done" : ""}`}
+                  <div className={`process-status-badge ${statusBadge.tone}`}>
+                    <span className="process-status-dot" />
+                    <span>{statusBadge.label}</span>
+                  </div>
+                </div>
+
+                <div className="process-progress-bar" aria-hidden="true">
+                  <div
+                    className={`process-progress-fill ${finalOutput ? "done" : ""}`}
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+
+                <div className="stage-track">
+                  {WORKFLOW_STAGES.map((stage, idx) => {
+                    const isStageActive = !finalOutput && activeNode === stage.id;
+                    const isStageCompleted = completedNodes.includes(stage.id);
+                    const isStageSkipped = Boolean(finalOutput) && !isStageCompleted;
+
+                    const stageClass = isStageActive
+                      ? "active"
+                      : isStageCompleted
+                        ? "completed"
+                        : isStageSkipped
+                          ? "skipped"
+                          : "pending";
+
+                    return (
+                      <div key={stage.id} className={`stage-pill ${stageClass}`}>
+                        <div className="stage-num">
+                          {isStageCompleted && !isStageActive ? (
+                            <IconCheck size={11} />
+                          ) : isStageSkipped ? (
+                            "–"
+                          ) : (
+                            idx + 1
+                          )}
+                        </div>
+                        <div className="stage-copy">
+                          <div className="stage-label">{stage.label}</div>
+                          <div className="stage-desc">
+                            {isStageSkipped ? "Not needed for this query" : stage.desc}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {totalStepCount > 0 && (
+                  <div className="activity-panel">
+                    <button
+                      type="button"
+                      className="activity-toggle"
+                      onClick={() => setActivityExpanded((prev) => !prev)}
+                      aria-expanded={activityExpanded}
                     >
-                      <span>{step.done ? "✓" : "⋯"}</span>
-                      <span>{step.label}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                      <div className="activity-toggle-left">
+                        <span className={`activity-summary-dot ${activitySummaryTone}`} />
+                        <span className="activity-toggle-title">Research Activity</span>
+                        <span className={`activity-count-pill ${activitySummaryTone === "error" ? "has-error" : ""}`}>
+                          {activitySummaryText}
+                        </span>
+                      </div>
+                      <span className="activity-toggle-action">
+                        <span>{activityExpanded ? "Hide" : "Show"}</span>
+                        <IconChevronDown rotated={activityExpanded} />
+                      </span>
+                    </button>
 
-              {errorMsg && (
-                <div
-                  style={{
-                    padding: "12px 16px",
-                    borderRadius: "10px",
-                    background: "var(--danger-soft)",
-                    border: "1px solid var(--danger-border)",
-                    color: "var(--danger)",
-                    fontSize: "13.5px",
-                    fontWeight: 600,
-                  }}
-                >
-                  {errorMsg}
-                </div>
-              )}
-            </section>
-          )}
+                    {activityExpanded && (
+                      <div className="activity-grid">
+                        {journeySteps.map((step) => {
+                          const meta = formatActivityStep(step);
+                          const stepStatus = getStepStatus(step);
+                          return (
+                            <div
+                              key={step.id}
+                              className={`activity-item ${stepStatus}`}
+                              title={step.error ? `${meta.text} — ${step.error}` : meta.text}
+                            >
+                              <div className={`activity-icon ${meta.kind}`}>
+                                {meta.kind === "search" ? (
+                                  <IconSearch />
+                                ) : meta.kind === "database" ? (
+                                  <IconDatabase />
+                                ) : meta.kind === "pdf" || meta.kind === "export" ? (
+                                  <IconFile />
+                                ) : (
+                                  <IconShieldCheck />
+                                )}
+                              </div>
+                              <div className="activity-body">
+                                <span className="activity-tag">
+                                  {meta.tag}
+                                  {stepStatus === "error" ? " · Failed" : ""}
+                                </span>
+                                <span className="activity-query">{meta.text}</span>
+                                {stepStatus === "error" && step.error && (
+                                  <span className="activity-error-note">{step.error}</span>
+                                )}
+                              </div>
+                              <div
+                                className="activity-state"
+                                aria-label={
+                                  stepStatus === "done"
+                                    ? "Completed"
+                                    : stepStatus === "error"
+                                      ? "Failed"
+                                      : "Running"
+                                }
+                              >
+                                {stepStatus === "done" ? (
+                                  <span className="activity-check">
+                                    <IconCheck size={11} />
+                                  </span>
+                                ) : stepStatus === "error" ? (
+                                  <span className="activity-error-badge">
+                                    <IconAlert />
+                                  </span>
+                                ) : (
+                                  <span className="activity-spinner" />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {errorMsg && (
+                  <div
+                    style={{
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      background: "var(--danger-soft)",
+                      border: "1px solid var(--danger-border)",
+                      color: "var(--danger)",
+                      fontSize: "13.5px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {errorMsg}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {/* 4. EDITORIAL REVIEW GATE (If HITL is enabled) */}
           {pendingApproval && (
