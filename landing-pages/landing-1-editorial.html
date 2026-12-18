@@ -46,8 +46,8 @@
     .orb-bg {
       position: absolute;
       border-radius: 50%;
-      filter: blur(55px);
-      opacity: 0.75;
+      filter: blur(68px);
+      opacity: 0.38;
       will-change: transform;
     }
     .orb-1 {
@@ -66,7 +66,7 @@
       width: 560px; height: 560px;
       background: radial-gradient(circle, #6366f1 0%, #ec4899 55%, transparent 100%);
       bottom: -140px; left: 25%;
-      opacity: 0.62;
+      opacity: 0.30;
       animation: drift3 11s ease-in-out infinite alternate;
     }
 
@@ -116,8 +116,8 @@
       box-shadow: 0 6px 16px -3px rgba(124, 58, 237, 0.4);
     }
     .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
-    .nav-links a { text-decoration: none; color: inherit; transition: color 0.15s ease; }
-    .nav-links a:hover { color: var(--primary); }
+    .nav-links a:not(.btn) { text-decoration: none; color: inherit; transition: color 0.15s ease; }
+    .nav-links a:not(.btn):hover { color: var(--primary); }
 
     .btn {
       display: inline-flex; align-items: center; justify-content: center;

@@ -84,7 +84,7 @@ def pdf_reader_tool(file_path: str, max_pages: int = 30, config: RunnableConfig 
 
 
 _DISALLOWED_SQL = re.compile(
-    r"\b(insert|update|delete|drop|alter|create|attach|pragma|replace|users|user_threads|documents|sqlite_master|sqlite_schema|rate_limits|revoked_tokens)\b",
+    r"\b(insert|update|delete|drop|alter|create|attach|pragma|replace|users|user_threads|documents|sqlite_master|sqlite_schema|sqlite_temp_master|sqlite_temp_schema|rate_limits|revoked_tokens)\b",
     re.IGNORECASE,
 )
 _SQL_STRING_OR_COMMENT = re.compile(r"'(?:''|[^'])*'|--[^\n]*|/\*[\s\S]*?\*/")

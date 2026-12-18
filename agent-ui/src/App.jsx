@@ -10,10 +10,13 @@ const TOKEN_KEY = "briefline_auth_token";
 /* Crisp UI Icons */
 function BrandMark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-      <polyline points="2 17 12 22 22 17" />
-      <polyline points="2 12 12 17 22 12" />
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 3v4M4 5h4" />
+      <circle cx="6" cy="5" r="0.5" fill="currentColor" />
+      <line x1="11" y1="6" x2="20" y2="6" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="15" y2="17" />
+      <path d="M18 15l2 2-2 2" />
     </svg>
   );
 }
@@ -403,6 +406,147 @@ function RichMarkdown({ content }) {
 }
 
 /* ==========================================================================
+   LANDING PAGE (GLASSMORPHIC EDITORIAL)
+   ========================================================================== */
+
+function LandingPage({ onEnterStudio }) {
+  return (
+    <div className="landing-root">
+      <div className="ambient-canvas">
+        <div className="orb-bg orb-1" />
+        <div className="orb-bg orb-2" />
+        <div className="orb-bg orb-3" />
+      </div>
+
+      <div className="landing-layer">
+        <nav className="landing-nav">
+          <div className="landing-container landing-nav-inner">
+            <div className="landing-brand">
+              <div className="brand-orb">
+                <BrandMark />
+              </div>
+              <span>BRIEFLINE</span>
+            </div>
+            <div className="landing-links">
+              <a href="#how-it-works">How It Works</a>
+              <a href="#capabilities">Capabilities</a>
+              <button
+                type="button"
+                className="landing-btn landing-btn-primary"
+                onClick={onEnterStudio}
+              >
+                Open Studio
+              </button>
+            </div>
+          </div>
+        </nav>
+
+        <header className="landing-hero landing-container">
+          <div className="landing-eyebrow">
+            <span className="landing-eyebrow-dot" />
+            <span>One Sentence to Complete Guide</span>
+          </div>
+          <h1>
+            Start with one line. Get a <span>structured</span> solution.
+          </h1>
+          <p>
+            Briefline turns any simple idea, everyday question, or complex research topic
+            into a clear, citation-backed Markdown guide using a multi-agent AI pipeline.
+          </p>
+          <div className="landing-hero-actions">
+            <button
+              type="button"
+              className="landing-btn landing-btn-primary"
+              onClick={onEnterStudio}
+            >
+              Launch Briefline
+            </button>
+            <a href="#how-it-works" className="landing-btn landing-btn-outline">
+              See How It Works
+            </a>
+          </div>
+        </header>
+
+        <section id="how-it-works" className="landing-section landing-container">
+          <h2 className="landing-section-title">How Briefline Works</h2>
+          <p className="landing-section-sub">
+            Go from a quick one-line thought to a complete, ready-to-use guide in five simple steps.
+          </p>
+          <div className="landing-steps-grid">
+            <div className="landing-card">
+              <div className="landing-step-num">1</div>
+              <h3>Type One Line</h3>
+              <p>Enter any simple question, rough idea, or prompt you want to improve—no special formatting needed.</p>
+            </div>
+            <div className="landing-card">
+              <div className="landing-step-num">2</div>
+              <h3>Understands Your Goal</h3>
+              <p>Briefline figures out what you&apos;re looking for and decides whether to search the web or check your PDFs.</p>
+            </div>
+            <div className="landing-card">
+              <div className="landing-step-num">3</div>
+              <h3>Finds Real Facts</h3>
+              <p>It pulls up-to-date information from reliable web pages and any PDF document you attached.</p>
+            </div>
+            <div className="landing-card">
+              <div className="landing-step-num">4</div>
+              <h3>Builds Your Guide</h3>
+              <p>Everything is organized into clear steps, comparison tables, and clickable source links.</p>
+            </div>
+            <div className="landing-card">
+              <div className="landing-step-num">5</div>
+              <h3>Read &amp; Save</h3>
+              <p>Read your finished guide in a clean view, copy it in one click, or download it for later.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="capabilities" className="landing-section landing-container">
+          <h2 className="landing-section-title">Built for Everyday Clarity &amp; Deep Work</h2>
+          <p className="landing-section-sub">
+            Private, fast, and transparent from your first question to the final document.
+          </p>
+          <div className="landing-features-grid">
+            <div className="landing-card">
+              <h3>Live Web + PDF Library</h3>
+              <p>Combine up-to-date internet answers with your own uploaded PDFs stored securely per user account.</p>
+            </div>
+            <div className="landing-card">
+              <h3>Real-Time Progress</h3>
+              <p>Watch each stage progress live with human-friendly status updates—no black-box waiting.</p>
+            </div>
+            <div className="landing-card">
+              <h3>Protected Workspace</h3>
+              <p>Your account, saved guides, and uploaded PDFs are isolated with JWT auth and virus scanning.</p>
+            </div>
+          </div>
+        </section>
+
+        <div className="landing-container">
+          <div className="landing-cta-box">
+            <h2>Ready to turn one sentence into a clear plan?</h2>
+            <p>Sign in to your Briefline workspace and generate your first guide in seconds.</p>
+            <button
+              type="button"
+              className="landing-btn landing-btn-primary"
+              onClick={onEnterStudio}
+            >
+              Get Started Free
+            </button>
+          </div>
+        </div>
+
+        <footer className="landing-footer">
+          <div className="landing-container">
+            Briefline · Powered by FastAPI, LangGraph, Groq &amp; Tavily
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/* ==========================================================================
    AUTHENTICATION SCREEN (REGISTER & LOGIN)
    ========================================================================== */
 
@@ -649,6 +793,7 @@ export default function App() {
   );
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
 
   const [promptInput, setPromptInput] = useState("");
   const [depth, setDepth] = useState("medium");
@@ -797,17 +942,24 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
-    fetch(`${API_ROOT}/healthz`)
-      .then((r) => {
-        if (mounted) setServiceOnline(r.ok);
-      })
-      .catch(() => {
-        if (mounted) setServiceOnline(false);
-      });
+    const checkHealth = () => {
+      fetch(`${API_ROOT}/healthz`)
+        .then((r) => {
+          if (mounted) setServiceOnline(r.ok);
+        })
+        .catch(() => {
+          if (mounted) setServiceOnline(false);
+        });
+    };
+    checkHealth();
+    const timer = setInterval(checkHealth, 30000);
+    window.addEventListener("focus", checkHealth);
     return () => {
       mounted = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", checkHealth);
     };
-  }, []);
+  }, [currentUser]);
 
   // Persist completed or active runs in sidebar history
   useEffect(() => {
@@ -835,7 +987,15 @@ export default function App() {
 
       const exists = prev.some((item) => item.threadId === threadId);
       if (exists) {
-        return prev.map((item) => (item.threadId === threadId ? snapshot : item));
+        return prev.map((item) =>
+          item.threadId === threadId
+            ? {
+                ...snapshot,
+                query: item.query || snapshot.query,
+                timestamp: item.timestamp || snapshot.timestamp,
+              }
+            : item
+        );
       }
       return [snapshot, ...prev];
     });
@@ -1009,7 +1169,8 @@ export default function App() {
         return;
       }
       if (!res.ok) {
-        throw new Error(`Upload failed with HTTP ${res.status}`);
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `Upload failed with HTTP ${res.status}`);
       }
       const data = await res.json();
       setAttachedFile(data);
@@ -1039,7 +1200,8 @@ export default function App() {
         return;
       }
       if (!res.ok) {
-        throw new Error(`Delete failed with HTTP ${res.status}`);
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `Delete failed with HTTP ${res.status}`);
       }
       if (attachedFile?.filename === filename) {
         setAttachedFile(null);
@@ -1062,6 +1224,7 @@ export default function App() {
 
     if (continueThreadId) {
       setFollowUpInput("");
+      setJourneySteps([]);
     } else {
       setPromptInput("");
       setThreadId(null);
@@ -1178,7 +1341,8 @@ export default function App() {
         return;
       }
       if (!res.ok) {
-        throw new Error(`Delete failed with HTTP ${res.status}`);
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.detail || `Delete failed with HTTP ${res.status}`);
       }
       setHistory((prev) => prev.filter((item) => item.threadId !== tid));
       if (threadId === tid) {
@@ -1227,6 +1391,9 @@ export default function App() {
   }
 
   if (!currentUser) {
+    if (!showAuth) {
+      return <LandingPage onEnterStudio={() => setShowAuth(true)} />;
+    }
     return <AuthScreen onAuthSuccess={handleAuthSuccess} />;
   }
 

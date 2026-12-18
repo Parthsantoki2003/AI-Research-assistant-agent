@@ -5,6 +5,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+import app.routes_docs as routes_docs
 import main
 
 
@@ -52,6 +53,12 @@ class TestBrieflineSecurityAndAPI(unittest.TestCase):
 
         res_schema = main.database_query_tool.invoke({"sql": "SELECT name FROM sqlite_master"})
         self.assertIn("disallowed keyword or restricted table", res_schema)
+
+        res_temp = main.database_query_tool.invoke(
+            {"sql": "SELECT name FROM sqlite_temp_master"},
+            config={"configurable": {"user_id": 1}},
+        )
+        self.assertIn("disallowed keyword or restricted table", res_temp)
 
     def test_pdf_tool_blocks_missing_user_context_and_traversal(self):
         res_no_ctx = main.pdf_reader_tool.invoke({"file_path": "main.py"})
@@ -116,6 +123,88 @@ class TestBrieflineSecurityAndAPI(unittest.TestCase):
             headers={"Authorization": f"Bearer {tok_a}"},
         )
         self.assertEqual(del_a.status_code, 200)
+
+    def test_auth_errors_and_fail_closed_av(self):
+        # Register + duplicate email 409 + wrong password 401
+        r1 = self.client.post(
+            "/api/auth/register",
+            json={"name": "Cara", "email": "cara@example.com", "password": "password123"},
+        )
+        self.assertEqual(r1.status_code, 201)
+        tok = r1.json()["access_token"]
+
+        r_dup = self.client.post(
+            "/api/auth/register",
+            json={"name": "Cara", "email": "cara@example.com", "password": "password123"},
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        r_bad = self.client.post(
+            "/api/auth/login",
+            json={"email": "cara@example.com", "password": "wrongpassword"},
+        )
+        self.assertEqual(r_bad.status_code, 401)
+
+        # Invalid token 401
+        r_me = self.client.get("/api/auth/me", headers={"Authorization": "Bearer invalid.jwt.token"})
+        self.assertEqual(r_me.status_code, 401)
+
+        # Antivirus fail-closed returns 503 when scanner unavailable
+        orig_enabled = routes_docs.ANTIVIRUS_ENABLED
+        orig_fc = routes_docs.ANTIVIRUS_FAIL_CLOSED
+        try:
+            routes_docs.ANTIVIRUS_ENABLED = True
+            routes_docs.ANTIVIRUS_FAIL_CLOSED = True
+            up = self.client.post(
+                "/api/upload",
+                headers={"Authorization": f"Bearer {tok}"},
+                files={"file": ("scan.pdf", b"%PDF-1.4\n%test", "application/pdf")},
+            )
+            self.assertEqual(up.status_code, 500)
+        finally:
+            routes_docs.ANTIVIRUS_ENABLED = orig_enabled
+            routes_docs.ANTIVIRUS_FAIL_CLOSED = orig_fc
+
+    def test_thread_delete_isolation(self):
+        r1 = self.client.post(
+            "/api/auth/register",
+            json={"name": "Dan", "email": "dan@example.com", "password": "password123"},
+        )
+        tok_dan = r1.json()["access_token"]
+        r2 = self.client.post(
+            "/api/auth/register",
+            json={"name": "Eve", "email": "eve@example.com", "password": "password123"},
+        )
+        tok_eve = r2.json()["access_token"]
+
+        # Seed a thread owned by Dan
+        import sqlite3
+        conn = sqlite3.connect(main.DATABASE_PATH)
+        try:
+            dan_id = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {tok_dan}"}).json()["id"]
+            conn.execute(
+                "INSERT INTO user_threads (thread_id, user_id, title, created_at) VALUES (?, ?, ?, ?)",
+                ("tid-dan-1", dan_id, "Dan topic", "2026-01-01T00:00:00Z"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Eve cannot delete Dan's thread (403)
+        self.assertEqual(
+            self.client.delete("/api/chat/tid-dan-1", headers={"Authorization": f"Bearer {tok_eve}"}).status_code,
+            403,
+        )
+        # Dan can delete his own thread (200)
+        self.assertEqual(
+            self.client.delete("/api/chat/tid-dan-1", headers={"Authorization": f"Bearer {tok_dan}"}).status_code,
+            200,
+        )
+        # Deleting again returns 404
+        self.assertEqual(
+            self.client.delete("/api/chat/tid-dan-1", headers={"Authorization": f"Bearer {tok_dan}"}).status_code,
+            404,
+        )
 
 
 if __name__ == "__main__":

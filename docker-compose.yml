@@ -16,6 +16,7 @@ services:
       CLAMD_HOST: clamd
       CLAMD_PORT: "3310"
       ANTIVIRUS_ENABLED: "true"
+      ANTIVIRUS_FAIL_CLOSED: "true"
     ports:
       - "8000:8000"
     volumes:
