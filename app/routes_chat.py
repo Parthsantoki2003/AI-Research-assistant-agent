@@ -25,7 +25,7 @@ NODE_NAMES = {"supervisor", "researcher", "writer", "human_approval", "deliver"}
 
 
 class RunRequest(BaseModel):
-    task: str = Field(min_length=1, max_length=4000)
+    task: str = Field(min_length=1, max_length=16000)
     thread_id: str | None = None
     depth: Literal["low", "medium", "high", "ultra_high"] = "medium"
 

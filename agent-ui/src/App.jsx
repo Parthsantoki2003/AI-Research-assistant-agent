@@ -336,7 +336,18 @@ async function streamPost(url, body, onEvent, signal, token, onUnauthorized) {
 
     if (!res.ok) {
       const errText = await res.text();
-      onEvent({ type: "error", message: `Service returned status ${res.status}: ${errText}` });
+      let friendlyMsg = `Service returned status ${res.status}`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (typeof parsed?.detail === "string") {
+          friendlyMsg = parsed.detail;
+        } else if (Array.isArray(parsed?.detail) && parsed.detail.length > 0) {
+          friendlyMsg = parsed.detail[0]?.msg || friendlyMsg;
+        }
+      } catch (_) {
+        if (errText && errText.length < 300) friendlyMsg = errText;
+      }
+      onEvent({ type: "error", message: friendlyMsg });
       return;
     }
 
